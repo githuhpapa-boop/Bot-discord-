@@ -902,3 +902,253 @@ async def perms_cmd(ctx, action=None):
                 pass
         await ctx.send(embed=embed_success("Permisos restaurados", f"`{count}` roles", ctx.author))
         return
+@bot.command(name="wl")
+async def wl_cmd(ctx):
+    if not await check_owner(ctx):
+        return
+    gid = ctx.guild.id
+    gd = get_guild_data(gid)
+    parts = ctx.message.content.split()
+    if len(parts) == 2 and parts[1].lower() == "list":
+        p_list = [f"<@{uid}>" for uid in gd.get("whitelist_pings", [])] or ["Vacia"]
+        r_list = [f"<@{uid}>" for uid in gd.get("whitelist_roles", [])] or ["Vacia"]
+        desc = f"**PINGS - {ctx.guild.name}**\n" + "\n".join(p_list)
+        desc += f"\n\n**ROLES - {ctx.guild.name}**\n" + "\n".join(r_list)
+        await ctx.send(embed=embed_base("Whitelist", desc, ctx.author))
+        return
+    if len(parts) == 2 and parts[1].lower() == "clear":
+        gd["whitelist_pings"] = []
+        gd["whitelist_roles"] = []
+        save_data()
+        await ctx.send(embed=embed_success("Whitelist limpiada (solo este server)", "", ctx.author))
+        return
+    if len(parts) < 4:
+        await ctx.send(embed=usage_embed(",wl p add (mencion) | ,wl r add (mencion) | ,wl list | ,wl clear", ctx.author))
+        return
+    tipo = parts[1].lower()
+    sub = parts[2].lower()
+    if tipo not in ["p", "r"] or sub not in ["add", "remove"]:
+        await ctx.send(embed=usage_embed(",wl p add (mencion) | ,wl r add (mencion)", ctx.author))
+        return
+    try:
+        target = await commands.MemberConverter().convert(ctx, parts[3])
+    except:
+        await ctx.send(embed=usage_embed(",wl p add (mencion) | ,wl r add (mencion)", ctx.author))
+        return
+    key = "whitelist_pings" if tipo == "p" else "whitelist_roles"
+    nombre = "PINGS" if tipo == "p" else "ROLES"
+    if sub == "add":
+        if target.id in gd[key]:
+            await ctx.send(embed=embed_error(f"Ya esta en whitelist", ctx.author))
+            return
+        gd[key].append(target.id)
+        save_data()
+        await ctx.send(embed=embed_action("Whitelist agregado", f"whitelist {nombre} added", target))
+    else:
+        if target.id not in gd[key]:
+            await ctx.send(embed=embed_error(f"No esta en whitelist", ctx.author))
+            return
+        gd[key].remove(target.id)
+        save_data()
+        await ctx.send(embed=embed_action("Whitelist quitado", f"whitelist {nombre} removed", target))
+@bot.command(name="massban")
+async def massban_cmd(ctx, *members: discord.Member):
+    if not await check_main(ctx):
+        return
+    if not members:
+        await ctx.send(embed=usage_embed(",massban @user @user @user", ctx.author))
+        return
+    count = 0
+    for m in members:
+        try:
+            if m.id == MAIN_OWNER or m.id in get_owners(ctx.guild.id):
+                continue
+            await m.ban(reason=f"Massban por {ctx.author}")
+            count += 1
+            await ctx.send(embed=embed_action("Baneado", "banned", m))
+        except:
+            pass
+    await ctx.send(embed=embed_success("Massban", f"`{count}` baneados", ctx.author))
+@bot.command(name="unban")
+async def unban_cmd(ctx, user_id: int = None):
+    if not await check_owner(ctx):
+        return
+    if not user_id:
+        await ctx.send(embed=usage_embed(",unban (ID)", ctx.author))
+        return
+    try:
+        user = await bot.fetch_user(user_id)
+        await ctx.guild.unban(user, reason=f"Unban por {ctx.author}")
+        await ctx.send(embed=embed_action("Desbaneado", "unbanned", user))
+    except discord.NotFound:
+        await ctx.send(embed=embed_error("No esta baneado", ctx.author))
+    except Exception as e:
+        await ctx.send(embed=embed_error(f"Error", ctx.author))
+@bot.command(name="unbanmass")
+async def unbanmass_cmd(ctx, *, ids_text=None):
+    if not await check_main(ctx):
+        return
+    if not ids_text:
+        await ctx.send(embed=usage_embed(",unbanmass + lista de IDs abajo", ctx.author))
+        return
+    count = 0
+    for part in ids_text.replace(",", " ").replace("\n", " ").split():
+        try:
+            uid = int(part)
+            user = await bot.fetch_user(uid)
+            await ctx.guild.unban(user, reason=f"Unbanmass por {ctx.author}")
+            count += 1
+        except:
+            pass
+    await ctx.send(embed=embed_success("Desbaneados", f"`{count}`", ctx.author))
+@bot.command(name="banlist")
+async def banlist_cmd(ctx):
+    if not await check_owner(ctx):
+        return
+    try:
+        bans = []
+        async for entry in ctx.guild.bans(limit=100):
+            bans.append(f"`{entry.user.name}` - `{entry.user.id}`")
+        if not bans:
+            await ctx.send(embed=embed_base("Banlist", "Nadie baneado", ctx.author))
+            return
+        desc = "\n".join(bans[:20])
+        if len(bans) > 20:
+            desc += f"\n... y {len(bans)-20} mas"
+        await ctx.send(embed=embed_base(f"Banlist [{len(bans)}]", desc, ctx.author))
+    except Exception as e:
+        await ctx.send(embed=embed_error(f"Error", ctx.author))
+@bot.command(name="ban")
+async def ban_cmd(ctx, member: discord.Member = None, *, reason="Sin razon"):
+    if not await check_roles(ctx, ROLES_1_TO_2):
+        return
+    if not member:
+        await ctx.send(embed=usage_embed(",ban (mencion) (razon)", ctx.author))
+        return
+    if member.id == MAIN_OWNER or member.id in get_owners(ctx.guild.id):
+        await ctx.send(embed=embed_error("No puedes banear a un Owner", ctx.author))
+        return
+    try:
+        await member.ban(reason=reason)
+        await ctx.send(embed=embed_action("Baneado", "banned", member))
+    except Exception as e:
+        await ctx.send(embed=embed_error(f"Error", ctx.author))
+@bot.command(name="kick")
+async def kick_cmd(ctx, member: discord.Member = None, *, reason="Sin razon"):
+    if not await check_roles(ctx, ROLES_1_TO_2):
+        return
+    if not member:
+        await ctx.send(embed=usage_embed(",kick (mencion) (razon)", ctx.author))
+        return
+    if member.id == MAIN_OWNER or member.id in get_owners(ctx.guild.id):
+        await ctx.send(embed=embed_error("No puedes kickear a un Owner", ctx.author))
+        return
+    try:
+        await member.kick(reason=reason)
+        await ctx.send(embed=embed_action("Expulsado", "kicked", member))
+    except Exception as e:
+        await ctx.send(embed=embed_error(f"Error", ctx.author))
+@bot.command(name="nick")
+async def nick_cmd(ctx, member: discord.Member = None, *, new_nick=None):
+    if not await check_roles(ctx, ROLES_1_TO_2):
+        return
+    if not member or not new_nick:
+        await ctx.send(embed=usage_embed(",nick (mencion) (nuevo nick)", ctx.author))
+        return
+    try:
+        await member.edit(nick=new_nick, reason=f"Nick por {ctx.author}")
+        await ctx.send(embed=embed_action("Apodo cambiado", f"nick -> {new_nick}", member))
+    except Exception as e:
+        await ctx.send(embed=embed_error(f"Error", ctx.author))
+@bot.command(name="lock")
+async def lock_cmd(ctx):
+    if not await check_roles(ctx, ROLES_1_TO_2):
+        return
+    try:
+        await ctx.channel.set_permissions(ctx.guild.default_role, send_messages=False)
+        await ctx.send(embed=embed_success("Canal bloqueado", "", ctx.author))
+    except Exception as e:
+        await ctx.send(embed=embed_error(f"Error", ctx.author))
+@bot.command(name="unlock")
+async def unlock_cmd(ctx):
+    if not await check_roles(ctx, ROLES_1_TO_2):
+        return
+    try:
+        await ctx.channel.set_permissions(ctx.guild.default_role, send_messages=True)
+        await ctx.send(embed=embed_success("Canal desbloqueado", "", ctx.author))
+    except Exception as e:
+        await ctx.send(embed=embed_error(f"Error", ctx.author))
+@bot.command(name="clear")
+async def clear_cmd(ctx, cantidad: int = None):
+    if not await check_roles(ctx, ROLES_1_TO_5):
+        return
+    if not cantidad:
+        await ctx.send(embed=usage_embed(",clear (cantidad)", ctx.author))
+        return
+    if cantidad > 500:
+        await ctx.send(embed=embed_error("Maximo 500", ctx.author))
+        return
+    try:
+        deleted = await ctx.channel.purge(limit=cantidad + 1)
+        msg = await ctx.send(embed=embed_success("Mensajes borrados", f"`{len(deleted)-1}`", ctx.author))
+        await asyncio.sleep(3)
+        try:
+            await msg.delete()
+        except:
+            pass
+    except Exception as e:
+        await ctx.send(embed=embed_error(f"Error", ctx.author))
+@bot.command(name="userinfo")
+async def userinfo_cmd(ctx, member: discord.Member = None):
+    if not await check_roles(ctx, ROLES_1_TO_7):
+        return
+    m = member or ctx.author
+    e = embed_with_footer(f"{m.display_name}", "", ctx.author)
+    if m.display_avatar:
+        e.set_thumbnail(url=m.display_avatar.url)
+        e.set_image(url=m.display_avatar.url)
+    created = f"<t:{int(m.created_at.timestamp())}:F> (<t:{int(m.created_at.timestamp())}:R>)"
+    joined = f"<t:{int(m.joined_at.timestamp())}:F> (<t:{int(m.joined_at.timestamp())}:R>)" if m.joined_at else "Desconocido"
+    roles = [r.mention for r in m.roles if not r.is_default()][::-1]
+    roles_str = ", ".join(roles[:10]) + (f" +{len(roles)-10} mas" if len(roles) > 10 else "") if roles else "Ninguno"
+    e.add_field(name="General", value=f"**Tag:** {m.name}\n**Nombre:** {m.display_name}\n**ID:** {m.id}\n**Bot:** {'Si' if m.bot else 'No'}\n**Creado:** {created}", inline=False)
+    e.add_field(name="Servidor", value=f"**Se unio:** {joined}\n**Estado:** {str(m.status).capitalize()}\n**Boost:** {'Si' if m.premium_since else 'No'}", inline=False)
+    e.add_field(name=f"Roles [{len(m.roles)-1}]", value=roles_str, inline=False)
+    await ctx.send(embed=e)
+@bot.command(name="serverinfo")
+async def serverinfo_cmd(ctx):
+    if not await check_roles(ctx, ROLES_1_TO_7):
+        return
+    g = ctx.guild
+    e = embed_with_footer(f"{g.name}", g.description or "Sin descripcion", ctx.author)
+    if g.icon:
+        e.set_thumbnail(url=g.icon.url)
+        e.set_image(url=g.icon.url)
+    if g.banner:
+        e.set_image(url=g.banner.url)
+    e.add_field(name="General", value=f"**ID:** {g.id}\n**Owner:** <@{g.owner_id}>\n**Creado:** <t:{int(g.created_at.timestamp())}:F>\n**Boosts:** {g.premium_subscription_count} (Nivel {g.premium_tier})", inline=False)
+    e.add_field(name="Miembros", value=f"**Total:** {g.member_count}\n**Humanos:** {len([m for m in g.members if not m.bot])}\n**Bots:** {len([m for m in g.members if m.bot])}", inline=True)
+    e.add_field(name="Canales", value=f"**Total:** {len(g.channels)}\n**Texto:** {len(g.text_channels)}\n**Voz:** {len(g.voice_channels)}", inline=True)
+    e.add_field(name="Roles / Emojis", value=f"**Roles:** {len(g.roles)}\n**Emojis:** {len(g.emojis)}\n**Stickers:** {len(g.stickers)}", inline=True)
+    await ctx.send(embed=e)
+@bot.command(name="avatar")
+async def avatar_cmd(ctx, member: discord.Member = None):
+    if not await check_roles(ctx, ROLES_1_TO_7):
+        return
+    m = member or ctx.author
+    e = embed_action("Avatar", "avatar", m)
+    if m.display_avatar:
+        e.set_image(url=m.display_avatar.url)
+    await ctx.send(embed=e)
+@bot.command(name="say")
+async def say_cmd(ctx, *, texto=None):
+    if not await check_roles(ctx, ROLES_1_TO_2):
+        return
+    if not texto:
+        await ctx.send(embed=usage_embed(",say (texto)", ctx.author))
+        return
+    try:
+        await ctx.message.delete()
+    except:
+        pass
+    await ctx.send(embed=embed_with_footer("", texto, ctx.author))
