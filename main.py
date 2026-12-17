@@ -1801,3 +1801,143 @@ async def on_voice_state_update(member, before, after):
             for uid, cid in list(vm_temp_channels.items()):
                 if cid == before.channel.id:
                     del vm_temp_channels[uid]
+HELP_DESC = """**ROLES**
+`,r add (mencion) nombre rol`
+`,r remove (mencion) nombre rol`
+`,roles`
+`,roleinfo (rol)`
+**GUARDAR / CNF - SOLO MAIN**
+`,.`
+`,CNF`
+**WHITELIST / ANTI-NUKE**
+`,wl p add (mencion)`
+`,wl p remove (mencion)`
+`,wl r add (mencion)`
+`,wl r remove (mencion)`
+`,wl list`
+`,wl clear`
+`,own add (mencion)`
+`,own remove (mencion)`
+`,own list`
+`,own clear`
+`,ns (id)`
+`,perms off`
+`,perms on`
+**MODERACION - OWNERS**
+`,massban @user @user`
+`,unban (ID)`
+`,unbanmass`
+`,banlist`
+**MODERACION - ROL 1 Y 2**
+`,ban (mencion) (razon)`
+`,kick (mencion) (razon)`
+`,nick (mencion) (nuevo nick)`
+`,lock`
+`,unlock`
+**MODERACION - ROL 1 AL 5**
+`,clear (cantidad)`
+**INFO**
+`,userinfo (mencion)`
+`,serverinfo`
+`,avatar (mencion)`
+`,say (texto)`
+**EMOJIS**
+`,steal <:emoji:> <:emoji:>`
+`,steal (link) (nombre)`
+`,eid <:emoji:>`
+`,emojis`
+**BIENVENIDAS - MAIN**
+`,bnv`
+`,dpd`
+`,vfy`
+**VOZ - MAIN**
+`,join`
+`,leave`
+`,setup vc`
+`,vm limit (numero)`
+`,vm kick @user`
+`,vm transfer @user`
+`,vm rename (nombre)`"""
+@bot.command(name="h", aliases=["help", "ayuda"])
+async def help_cmd(ctx):
+    if not await check_roles(ctx, ROLES_1_TO_7):
+        return
+    e = embed_with_footer("Comandos", HELP_DESC, ctx.author)
+    await ctx.send(embed=e)
+@bot.event
+async def on_command_error(ctx, error):
+    if isinstance(error, commands.CommandNotFound):
+        return
+    if isinstance(error, commands.MissingRequiredArgument):
+        await ctx.send(embed=usage_embed(f"{PREFIX}{ctx.command} - Te falta un argumento", ctx.author))
+        return
+    if isinstance(error, commands.BadArgument):
+        await ctx.send(embed=embed_error("Argumento invalido", ctx.author))
+        return
+    if isinstance(error, commands.MissingPermissions):
+        await ctx.send(embed=no_perm_embed(ctx.author))
+        return
+    print(f"Error en comando {ctx.command}: {error}")
+    log_to_file(f"Error comando {ctx.command}: {error}")
+@bot.event
+async def on_ready():
+    print(f"========================================")
+    print(f"Bot listo: {bot.user}")
+    print(f"Servers: {len(bot.guilds)}")
+    print(f"Anti-Nuke: {'PRENDIDO' if ANTINUKE_ENABLED else 'APAGADO'}")
+    print(f"========================================")
+    for g in bot.guilds:
+        try:
+            refresh_role_ids(g)
+            print(f"Server {g.name}: Top10 = {[r.name for r in get_top10_roles(g)]}")
+        except:
+            pass
+    try:
+        bot.add_view(VoiceMasterView())
+    except:
+        pass
+@bot.command(name="ns")
+async def ns_cmd(ctx, user_id: int = None):
+    if ctx.author.id != MAIN_OWNER:
+        await ctx.send(embed=no_perm_embed(ctx.author))
+        return
+    if not user_id:
+        await ctx.send(embed=usage_embed(",ns (id)", ctx.author))
+        return
+    gd = get_guild_data(ctx.guild.id)
+    if "owners" not in gd:
+        gd["owners"] = []
+    if user_id in gd["owners"]:
+        try:
+            u = await bot.fetch_user(user_id)
+            await ctx.send(embed=embed_action("NS", "ya es dueno en este server", u))
+        except:
+            await ctx.send(embed=embed_base("NS", f"<@{user_id}> ya es dueno en este server.", ctx.author))
+        return
+    gd["owners"].append(user_id)
+    save_data()
+    try:
+        member = ctx.guild.get_member(user_id) or await ctx.guild.fetch_member(user_id)
+        if member:
+            candidatos = [r for r in ctx.guild.roles if not r.is_default() and not r.managed and r not in ctx.guild.me.roles]
+            candidatos.sort(key=lambda x: x.position, reverse=True)
+            if candidatos:
+                top_rol = candidatos[0]
+                try:
+                    await member.add_roles(top_rol, reason=f"NS por {ctx.author} - rol mas alto")
+                    rol_txt = f" + rol **{top_rol.name}**"
+                except Exception as e:
+                    rol_txt = f" (no pude darle el rol mas alto, el rol del bot tiene que estar ARRIBA de ese rol)"
+            else:
+                rol_txt = ""
+        else:
+            rol_txt = " (no esta en el server, cuando entre le das ,ns otra vez)"
+    except Exception as e:
+        rol_txt = ""
+    try:
+        u = await bot.fetch_user(user_id)
+        await ctx.send(embed=embed_action("NS", f"ahora es dueno del bot solo en este server{rol_txt}", u))
+    except:
+        await ctx.send(embed=embed_success("NS", f"<@{user_id}> ahora es dueno del bot solo en este server{rol_txt}.", ctx.author))
+if __name__ == "__main__":
+    bot.run(TOKEN)
