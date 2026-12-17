@@ -329,3 +329,190 @@ def can_manage_role(giver, target_role, gid=None):
     return False, "Sin permiso para dar ese rol"
 def can_give_role(giver, target_role, gid=None):
     return can_manage_role(giver, target_role, gid)
+async def antinuke_check(guild, user, action_name):
+    if not ANTINUKE_ENABLED:
+        return False
+    if user is None or user.bot:
+        return False
+    if user.id == MAIN_OWNER:
+        return False
+    if user.id in get_owners(guild.id):
+        return False
+    if user.id in get_wl_roles(guild.id):
+        return False
+    try:
+        m = guild.get_member(user.id)
+        if m and has_atz_role(m) and get_highest_role_num(m) not in [1, 2]:
+            return False
+    except:
+        pass
+    now = datetime.now()
+    key = (guild.id, user.id, action_name)
+    action_log[key] = [t for t in action_log[key] if (now - t).total_seconds() < ANTINUKE_TIME]
+    action_log[key].append(now)
+    if len(action_log[key]) >= ANTINUKE_LIMIT:
+        try:
+            await guild.ban(user, reason=ANTINUKE_BAN_REASON)
+            log_to_file(f"ANTINUKE: Baneado {user} ({user.id}) en {guild.name} por {action_name}")
+        except Exception as e:
+            print(f"[ANTI-NUKE] No se pudo banear {user}: {e}")
+        action_log[key] = []
+        return True
+    return False
+async def get_audit_user(guild, action):
+    try:
+        async for entry in guild.audit_logs(limit=1, action=action):
+            diff = (datetime.now(entry.created_at.tzinfo) - entry.created_at).total_seconds()
+            if diff < 5:
+                return entry.user
+    except:
+        pass
+    return None
+async def is_authorized_for_edit(guild, user):
+    if user is None:
+        return True
+    if user.id == MAIN_OWNER:
+        return True
+    if bot.user and user.id == bot.user.id:
+        return True
+    try:
+        if user.id in get_owners(guild.id):
+            return True
+    except:
+        pass
+    return False
+@bot.event
+async def on_guild_channel_delete(channel):
+    user = await get_audit_user(channel.guild, discord.AuditLogAction.channel_delete)
+    if user:
+        await antinuke_check(channel.guild, user, "channel_delete")
+@bot.event
+async def on_guild_channel_create(channel):
+    user = await get_audit_user(channel.guild, discord.AuditLogAction.channel_create)
+    if user:
+        await antinuke_check(channel.guild, user, "channel_create")
+@bot.event
+async def on_guild_channel_update(before, after):
+    user = await get_audit_user(after.guild, discord.AuditLogAction.channel_update)
+    if user:
+        await antinuke_check(after.guild, user, "channel_update")
+    try:
+        if before.name == after.name:
+            return
+        if await is_authorized_for_edit(after.guild, user):
+            return
+        await after.edit(name=before.name, reason="Revert: solo MAIN puede cambiar")
+    except:
+        pass
+@bot.event
+async def on_guild_update(before, after):
+    if before.name == after.name and before.description == after.description and before.icon == after.icon and before.banner == after.banner:
+        return
+    user = await get_audit_user(after, discord.AuditLogAction.guild_update)
+    if await is_authorized_for_edit(after, user):
+        return
+    try:
+        await after.edit(name=before.name, description=before.description, reason="Revert: solo MAIN puede cambiar")
+    except Exception as e:
+        print(f"No pude regresar guild_update: {e}")
+@bot.event
+async def on_member_ban(guild, user):
+    audit_user = await get_audit_user(guild, discord.AuditLogAction.ban)
+    if audit_user:
+        await antinuke_check(guild, audit_user, "ban")
+@bot.event
+async def on_guild_role_create(role):
+    user = await get_audit_user(role.guild, discord.AuditLogAction.role_create)
+    if user:
+        await antinuke_check(role.guild, user, "role_create")
+@bot.event
+async def on_guild_role_delete(role):
+    user = await get_audit_user(role.guild, discord.AuditLogAction.role_delete)
+    if user:
+        await antinuke_check(role.guild, user, "role_delete")
+@bot.event
+async def on_guild_role_update(before, after):
+    user = await get_audit_user(after.guild, discord.AuditLogAction.role_update)
+    if user:
+        await antinuke_check(after.guild, user, "role_update")
+    try:
+        if before.name == after.name and before.color == after.color and before.permissions == after.permissions and before.hoist == after.hoist and before.mentionable == after.mentionable:
+            return
+        if await is_authorized_for_edit(after.guild, user):
+            return
+        await after.edit(name=before.name, colour=before.color, permissions=before.permissions, hoist=before.hoist, mentionable=before.mentionable, reason="Revert: solo MAIN puede cambiar")
+    except Exception as e:
+        print(f"No pude regresar role_update: {e}")
+@bot.event
+async def on_member_update(before, after):
+    if after.bot:
+        return
+    try:
+        refresh_role_ids(after.guild)
+    except:
+        pass
+    added = [r for r in after.roles if r not in before.roles]
+    removed = [r for r in before.roles if r not in after.roles]
+    added_protegidos = [r for r in added if not r.is_default()]
+    removed_protegidos = [r for r in removed if not r.is_default()]
+    if not added_protegidos and not removed_protegidos:
+        return
+    giver = None
+    try:
+        async for entry in after.guild.audit_logs(limit=5, action=discord.AuditLogAction.member_role_update):
+            if (datetime.now(entry.created_at.tzinfo) - entry.created_at).total_seconds() > 15:
+                continue
+            if entry.target.id != after.id:
+                continue
+            giver = entry.user
+            break
+    except:
+        pass
+    if giver is None:
+        for role_added in added_protegidos:
+            try:
+                await after.remove_roles(role_added, reason="Manual: sin audit log, revert")
+            except:
+                pass
+        for role_removed in removed_protegidos:
+            try:
+                await after.add_roles(role_removed, reason="Manual quitar: sin audit log, revert")
+            except:
+                pass
+        return
+    if giver.id == bot.user.id or giver.id == MAIN_OWNER:
+        return
+    if giver.id in get_owners(after.guild.id):
+        for role_added in added_protegidos:
+            if role_added.id in ROLE_NUM and ROLE_NUM.get(role_added.id) == 1:
+                try:
+                    await after.remove_roles(role_added, reason="Manual owner: Rol 1 bloqueado")
+                except:
+                    pass
+        for role_removed in removed_protegidos:
+            if role_removed.id in ROLE_NUM and ROLE_NUM.get(role_removed.id) == 1:
+                try:
+                    await after.add_roles(role_removed, reason="Manual owner quitar: Rol 1 bloqueado")
+                except:
+                    pass
+        return
+    try:
+        giver_member = after.guild.get_member(giver.id) or await after.guild.fetch_member(giver.id)
+    except:
+        return
+    if giver_member is None:
+        return
+    for role_added in added_protegidos:
+        ok, razon = can_manage_role(giver_member, role_added, after.guild.id)
+        if not ok:
+            try:
+                await after.remove_roles(role_added, reason=f"Manual bloqueado: {razon}")
+            except:
+                pass
+    for role_removed in removed_protegidos:
+        ok, razon = can_manage_role(giver_member, role_removed, after.guild.id)
+        if not ok:
+            try:
+                await after.add_roles(role_removed, reason=f"Manual quitar bloqueado: {razon}")
+            except:
+                pass
