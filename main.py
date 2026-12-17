@@ -943,8 +943,16 @@ async def unbanmass_cmd(ctx, *, ids_text=None):
         await ctx.send(embed=usage_embed(",unbanmass + lista de IDs abajo", ctx.author))
         return
     count = 0
-    for pa
-        await ctx.send(embed=embed_error(f"Error", ctx.author))
+    for part in ids_text.replace(",", " ").replace("\n", " ").split():
+    try:
+        uid = int(part)
+        user = await bot.fetch_user(uid)
+        await ctx.guild.unban(user, reason=f"Unbanmass por {ctx.author}")
+        count += 1
+    except:
+        pass
+
+await ctx.send(embed=embed_success("Desbaneados", f"`{count}`", ctx.author))
 @bot.command(name="nick")
 async def nick_cmd(ctx, member: discord.Member = None, *, new_nick=None):
     if not await check_roles(ctx, ROLES_1_TO_2):
