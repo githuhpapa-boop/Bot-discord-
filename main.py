@@ -1459,3 +1459,345 @@ async def vfy_cmd(ctx):
     if not await check_main(ctx):
         return
     await ctx.send(embed=embed_base("VFY", "Elige el canal de texto donde va el embed de verificacion", ctx.author), view=VfyChannelView(ctx.guild, ctx.author.id))
+@bot.event
+async def on_raw_reaction_add(payload):
+    if payload.user_id == bot.user.id:
+        return
+    data = vfy_data.get(str(payload.message_id))
+    if not data:
+        return
+    guild = bot.get_guild(payload.guild_id)
+    if not guild:
+        return
+    emoji_str = str(payload.emoji)
+    if emoji_str != data["emoji"] and payload.emoji.name not in data["emoji"] and data["emoji"] not in emoji_str:
+        if payload.emoji.id is None:
+            return
+        if str(payload.emoji.id) not in data["emoji"]:
+            return
+    member = guild.get_member(payload.user_id) or await guild.fetch_member(payload.user_id)
+    role = guild.get_role(data["role_id"])
+    if member and role:
+        try:
+            await member.add_roles(role, reason="VFY reaccion")
+        except:
+            pass
+@bot.event
+async def on_raw_reaction_remove(payload):
+    if payload.user_id == bot.user.id:
+        return
+    data = vfy_data.get(str(payload.message_id))
+    if not data:
+        return
+    guild = bot.get_guild(payload.guild_id)
+    if not guild:
+        return
+    emoji_str = str(payload.emoji)
+    if emoji_str != data["emoji"] and payload.emoji.name not in data["emoji"] and data["emoji"] not in emoji_str:
+        if payload.emoji.id is None:
+            return
+        if str(payload.emoji.id) not in data["emoji"]:
+            return
+    member = guild.get_member(payload.user_id) or await guild.fetch_member(payload.user_id)
+    role = guild.get_role(data["role_id"])
+    if member and role:
+        try:
+            await member.remove_roles(role, reason="VFY quito reaccion")
+        except:
+            pass
+class WelcomeView(discord.ui.View):
+    def __init__(self, guild):
+        super().__init__(timeout=None)
+        join_id = vm_join_channel.get(guild.id)
+        join_ch = guild.get_channel(join_id) if join_id else discord.utils.get(guild.voice_channels, name="• vc create")
+        if join_ch:
+            self.add_item(discord.ui.Button(label="• vc create", emoji="🎙️", style=discord.ButtonStyle.link, url=f"https://discord.com/channels/{guild.id}/{join_ch.id}"))
+        else:
+            self.add_item(discord.ui.Button(label="• vc create", emoji="🎙️", style=discord.ButtonStyle.secondary, disabled=True))
+        target = None
+        for ch in guild.text_channels:
+            if ch.name.lower() in ["welcome", "bienvenidas", "interfaz", "voicemaster"]:
+                continue
+            target = ch
+            break
+        if not target and guild.text_channels:
+            target = guild.text_channels[0]
+        if target:
+            self.add_item(discord.ui.Button(label="chat", emoji="💬", style=discord.ButtonStyle.link, url=f"https://discord.com/channels/{guild.id}/{target.id}"))
+@bot.event
+async def on_member_join(member):
+    cid = welcome_channel.get(member.guild.id)
+    if cid:
+        ch = member.guild.get_channel(cid)
+        if ch:
+            try:
+                e = discord.Embed(color=0x111111)
+                e.description = f"**Welcome {member.guild.name}**\n\nBienvenido {member.mention}\n\nMiembro **#{member.guild.member_count}**"
+                if member.display_avatar:
+                    e.set_thumbnail(url=member.display_avatar.url)
+                    e.set_footer(text=f"requested • @{member.name}", icon_url=member.display_avatar.url)
+                await ch.send(embed=e, view=WelcomeView(member.guild))
+            except:
+                pass
+@bot.event
+async def on_member_remove(member):
+    audit_user = await get_audit_user(member.guild, discord.AuditLogAction.kick)
+    if audit_user:
+        await antinuke_check(member.guild, audit_user, "kick")
+    cid = goodbye_channel.get(member.guild.id)
+    if cid:
+        ch = member.guild.get_channel(cid)
+        if ch:
+            try:
+                e = discord.Embed(color=0x111111)
+                e.description = f"**Goodbye {member.guild.name}**\n\nSe fue {member.mention}\n\nAhora somos **{member.guild.member_count}**"
+                if member.display_avatar:
+                    e.set_thumbnail(url=member.display_avatar.url)
+                    e.set_footer(text=f"requested • @{member.name}", icon_url=member.display_avatar.url)
+                await ch.send(embed=e)
+            except:
+                pass
+class VoiceSelect(discord.ui.Select):
+    def __init__(self, guild):
+        super().__init__(placeholder="Elige un canal de voz", min_values=1, max_values=1)
+        for ch in guild.voice_channels:
+            self.add_option(label=ch.name, value=str(ch.id), description=f"{len(ch.members)} conectados")
+    async def callback(self, interaction: discord.Interaction):
+        if interaction.user.id != MAIN_OWNER and interaction.user.id not in get_owners(interaction.guild_id):
+            await interaction.response.send_message(embed=no_perm_embed(interaction.user), ephemeral=True)
+            return
+        cid = int(self.values[0])
+        ch = interaction.guild.get_channel(cid)
+        try:
+            vc = interaction.guild.voice_client
+            if vc:
+                await vc.move_to(ch)
+            else:
+                await ch.connect(reconnect=True, timeout=20)
+            await interaction.response.send_message(embed=embed_success("Voz", "EN VOZ", interaction.user), ephemeral=True)
+        except Exception as e:
+            await interaction.response.send_message(embed=embed_error(f"Error", interaction.user), ephemeral=True)
+class VoiceView(discord.ui.View):
+    def __init__(self, guild):
+        super().__init__(timeout=60)
+        self.add_item(VoiceSelect(guild))
+@bot.command(name="join")
+async def join_cmd(ctx):
+    if not await check_main(ctx):
+        return
+    try:
+        if ctx.author.voice and ctx.author.voice.channel:
+            ch = ctx.author.voice.channel
+            vc = ctx.guild.voice_client
+            if vc:
+                await vc.move_to(ch)
+            else:
+                await ch.connect(reconnect=True, timeout=20)
+            await ctx.send(embed=embed_success("EN VOZ", "", ctx.author))
+        else:
+            if not ctx.guild.voice_channels:
+                await ctx.send(embed=embed_error("Sin canales de voz", ctx.author))
+                return
+            await ctx.send(embed=embed_base("Voz", "Elige un canal", ctx.author), view=VoiceView(ctx.guild))
+    except Exception as e:
+        await ctx.send(embed=embed_error(f"Error", ctx.author))
+@bot.command(name="leave")
+async def leave_cmd(ctx):
+    if not await check_main(ctx):
+        return
+    pending_leave.add(ctx.guild.id)
+    vc = ctx.guild.voice_client
+    if vc:
+        try:
+            await vc.disconnect()
+        except:
+            pass
+    await ctx.send(embed=embed_success("FUERA DE VOZ", "", ctx.author))
+class VoiceMasterView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+    @discord.ui.button(emoji=EMOJI_LOCK, style=discord.ButtonStyle.secondary, custom_id="vm_lock", row=0)
+    async def lock_btn(self, interaction, button):
+        await self.handle(interaction, "lock")
+    @discord.ui.button(emoji=EMOJI_UNLOCK, style=discord.ButtonStyle.secondary, custom_id="vm_unlock", row=0)
+    async def unlock_btn(self, interaction, button):
+        await self.handle(interaction, "unlock")
+    @discord.ui.button(emoji=EMOJI_GHOST, style=discord.ButtonStyle.secondary, custom_id="vm_ghost", row=0)
+    async def ghost_btn(self, interaction, button):
+        await self.handle(interaction, "ghost")
+    @discord.ui.button(emoji=EMOJI_REVEAL, style=discord.ButtonStyle.secondary, custom_id="vm_reveal", row=0)
+    async def reveal_btn(self, interaction, button):
+        await self.handle(interaction, "reveal")
+    @discord.ui.button(emoji=EMOJI_CLAIM, style=discord.ButtonStyle.secondary, custom_id="vm_claim", row=0)
+    async def claim_btn(self, interaction, button):
+        await self.handle(interaction, "claim")
+    @discord.ui.button(emoji=EMOJI_DISCONNECT, style=discord.ButtonStyle.secondary, custom_id="vm_disconnect", row=1)
+    async def disconnect_btn(self, interaction, button):
+        await self.handle(interaction, "disconnect")
+    @discord.ui.button(emoji=EMOJI_ACTIVITY, style=discord.ButtonStyle.secondary, custom_id="vm_activity", row=1)
+    async def activity_btn(self, interaction, button):
+        await self.handle(interaction, "activity")
+    @discord.ui.button(emoji=EMOJI_VIEW, style=discord.ButtonStyle.secondary, custom_id="vm_view", row=1)
+    async def view_btn(self, interaction, button):
+        await self.handle(interaction, "view")
+    @discord.ui.button(emoji=EMOJI_INCREASE, style=discord.ButtonStyle.secondary, custom_id="vm_increase", row=1)
+    async def increase_btn(self, interaction, button):
+        await self.handle(interaction, "increase")
+    @discord.ui.button(emoji=EMOJI_DECREASE, style=discord.ButtonStyle.secondary, custom_id="vm_decrease", row=1)
+    async def decrease_btn(self, interaction, button):
+        await self.handle(interaction, "decrease")
+    async def handle(self, interaction, action):
+        user = interaction.user
+        if not user.voice or not user.voice.channel:
+            await interaction.response.send_message(embed=embed_error("Debes estar en tu canal", user), ephemeral=True)
+            return
+        ch = user.voice.channel
+        is_owner = vm_temp_channels.get(user.id) == ch.id
+        if action not in ["claim", "view", "activity"] and not is_owner:
+            await interaction.response.send_message(embed=embed_error("Solo el dueño", user), ephemeral=True)
+            return
+        try:
+            if action == "lock":
+                await ch.set_permissions(interaction.guild.default_role, connect=False)
+                await interaction.response.send_message(embed=embed_success("Canal bloqueado", "", user), ephemeral=True)
+            elif action == "unlock":
+                await ch.set_permissions(interaction.guild.default_role, connect=True)
+                await interaction.response.send_message(embed=embed_success("Canal desbloqueado", "", user), ephemeral=True)
+            elif action == "ghost":
+                await ch.set_permissions(interaction.guild.default_role, view_channel=False)
+                await interaction.response.send_message(embed=embed_success("Canal oculto", "", user), ephemeral=True)
+            elif action == "reveal":
+                await ch.set_permissions(interaction.guild.default_role, view_channel=True)
+                await interaction.response.send_message(embed=embed_success("Canal visible", "", user), ephemeral=True)
+            elif action == "claim":
+                if ch.id in vm_owners:
+                    vm_temp_channels[user.id] = ch.id
+                    vm_owners[ch.id] = user.id
+                    await interaction.response.send_message(embed=embed_success("Canal reclamado", "", user), ephemeral=True)
+                else:
+                    await interaction.response.send_message(embed=embed_error("No puedes reclamar", user), ephemeral=True)
+            elif action == "disconnect":
+                await interaction.response.send_message(embed=embed_success("Usa ,vm kick @user", "", user), ephemeral=True)
+            elif action == "activity":
+                await interaction.response.send_message(embed=embed_success("Actividad", "", user), ephemeral=True)
+            elif action == "view":
+                owner_id = vm_owners.get(ch.id)
+                owner_txt = f"<@{owner_id}>" if owner_id else "Nadie"
+                limit_txt = ch.user_limit if ch.user_limit != 0 else "Sin limite"
+                info = f"**Canal:** {ch.name}\n**Dueño:** {owner_txt}\n**Conectados:** {len(ch.members)}/{limit_txt}\n**Bitrate:** {ch.bitrate // 1000}kbps"
+                await interaction.response.send_message(embed=embed_success("Informacion", info, user), ephemeral=True)
+            elif action == "increase":
+                new_limit = (ch.user_limit + 1) if ch.user_limit != 0 else 2
+                if new_limit > 99:
+                    new_limit = 99
+                await ch.edit(user_limit=new_limit)
+                await interaction.response.send_message(embed=embed_success("Limite subido", f"`{new_limit}`", user), ephemeral=True)
+            elif action == "decrease":
+                new_limit = (ch.user_limit - 1) if ch.user_limit > 1 else 0
+                await ch.edit(user_limit=new_limit)
+                txt = f"{new_limit}" if new_limit != 0 else "Sin limite"
+                await interaction.response.send_message(embed=embed_success("Limite bajado", f"`{txt}`", user), ephemeral=True)
+        except Exception as ex:
+            await interaction.response.send_message(embed=embed_error("Error", user), ephemeral=True)
+@bot.command(name="setup")
+async def setup_cmd(ctx, tipo=None):
+    if not await check_main(ctx):
+        return
+    if tipo != "vc":
+        await ctx.send(embed=usage_embed(",setup vc", ctx.author))
+        return
+    guild = ctx.guild
+    cat = discord.utils.get(guild.categories, name="VoiceMaster")
+    if not cat:
+        cat = await guild.create_category("VoiceMaster")
+    vm_category[guild.id] = cat.id
+    join_ch = discord.utils.get(guild.voice_channels, name="• vc create")
+    if not join_ch:
+        join_ch = await guild.create_voice_channel("• vc create", category=cat)
+    vm_join_channel[guild.id] = join_ch.id
+    panel_ch = discord.utils.get(guild.text_channels, name="interfaz")
+    if not panel_ch:
+        panel_ch = await guild.create_text_channel("interfaz", category=cat)
+    vm_panel_channel[guild.id] = panel_ch.id
+    e = discord.Embed(title="Interfaz de VoiceMaster", description="Usa los botones de abajo para controlar tu canal de voz.", color=0x111111)
+    e.add_field(name="Uso de los botones", value="1. Bloquear el canal de voz\n2. Desbloquear el canal de voz\n3. Ocultar el canal de voz\n4. Mostrar el canal de voz\n5. Reclamar el canal de voz\n6. Desconectar a un miembro\n7. Iniciar una actividad\n8. Ver la informacion del canal\n9. Subir el limite de usuarios\n10. Bajar el limite de usuarios", inline=False)
+    if ctx.guild.icon:
+        e.set_thumbnail(url=ctx.guild.icon.url)
+    if ctx.author.display_avatar:
+        e.set_footer(text=f"requested • @{ctx.author.name}", icon_url=ctx.author.display_avatar.url)
+    await panel_ch.send(embed=e, view=VoiceMasterView())
+    await ctx.send(embed=embed_success("VoiceMaster creado", "", ctx.author))
+@bot.command(name="vm")
+async def vm_cmd(ctx, action=None, member: discord.Member = None, *, valor=None):
+    if not ctx.author.voice or not ctx.author.voice.channel:
+        await ctx.send(embed=embed_error("Debes estar en tu canal", ctx.author))
+        return
+    ch = ctx.author.voice.channel
+    if vm_temp_channels.get(ctx.author.id) != ch.id:
+        await ctx.send(embed=embed_error("Solo el dueño", ctx.author))
+        return
+    if action == "limit" and valor:
+        try:
+            await ch.edit(user_limit=int(valor))
+            await ctx.send(embed=embed_success("Limite", f"`{valor}`", ctx.author))
+        except:
+            await ctx.send(embed=embed_error("Numero invalido", ctx.author))
+    elif action == "kick" and member:
+        if member.voice and member.voice.channel == ch:
+            await member.move_to(None)
+            await ctx.send(embed=embed_action("Sacado", "kicked from vc", member))
+        else:
+            await ctx.send(embed=embed_error("No esta en tu canal", ctx.author))
+    elif action == "transfer" and member:
+        vm_temp_channels[member.id] = ch.id
+        vm_owners[ch.id] = member.id
+        if ctx.author.id in vm_temp_channels:
+            del vm_temp_channels[ctx.author.id]
+        await ctx.send(embed=embed_action("Transferido", "vc transfered", member))
+    elif action == "rename" and valor:
+        await ch.edit(name=valor)
+        await ctx.send(embed=embed_success("Renombrado", f"`{valor}`", ctx.author))
+    else:
+        await ctx.send(embed=usage_embed(",vm limit 5 | ,vm kick @user | ,vm transfer @user | ,vm rename (nombre)", ctx.author))
+@bot.event
+async def on_voice_state_update(member, before, after):
+    if member.id == bot.user.id:
+        if before.channel is not None and after.channel is None:
+            guild = member.guild
+            if guild.id in pending_leave:
+                pending_leave.discard(guild.id)
+                return
+            await asyncio.sleep(5)
+            if guild.voice_client and guild.voice_client.is_connected():
+                return
+            if guild.id in pending_leave:
+                pending_leave.discard(guild.id)
+                return
+            try:
+                await before.channel.connect(reconnect=True, timeout=20)
+            except Exception as e:
+                print(f"No pude reconectar: {e}")
+        return
+    if member.bot:
+        return
+    join_id = vm_join_channel.get(member.guild.id)
+    if join_id and after.channel and after.channel.id == join_id:
+        cat_id = vm_category.get(member.guild.id)
+        cat = member.guild.get_channel(cat_id) if cat_id else None
+        try:
+            new_ch = await member.guild.create_voice_channel(name=f"{member.display_name}", category=cat)
+            await member.move_to(new_ch)
+            vm_temp_channels[member.id] = new_ch.id
+            vm_owners[new_ch.id] = member.id
+        except:
+            pass
+    if before.channel and before.channel.id in vm_owners:
+        if len(before.channel.members) == 0:
+            try:
+                await before.channel.delete()
+            except:
+                pass
+            vm_owners.pop(before.channel.id, None)
+            for uid, cid in list(vm_temp_channels.items()):
+                if cid == before.channel.id:
+                    del vm_temp_channels[uid]
