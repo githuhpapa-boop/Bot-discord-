@@ -944,7 +944,7 @@ async def unbanmass_cmd(ctx, *, ids_text=None):
         return
     count = 0
     for part in ids_text.replace(",", " ").replace("\n", " ").split():
-    try:
+        try:
         uid = int(part)
         user = await bot.fetch_user(uid)
         await ctx.guild.unban(user, reason=f"Unbanmass por {ctx.author}")
