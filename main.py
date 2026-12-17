@@ -669,3 +669,236 @@ async def cnf_cmd(ctx):
             await asyncio.sleep(0.7)
         except Exception as e:
             await ctx.send(embed=embed_error(f"No pude crear {datos['nombre']}: {e}", ctx.author))
+    try:
+        guild = await bot.fetch_guild(guild.id)
+        bot_member = guild.get_member(bot.user.id) or await guild.fetch_member(bot.user.id)
+        bot_top_pos = bot_member.top_role.position if bot_member else 99
+        posiciones = {}
+        for idx, datos in enumerate(roles_guardados):
+            rol = creados_objs.get(datos["nombre"])
+            if rol:
+                posiciones[rol] = bot_top_pos - 1 - idx
+        if posiciones:
+            await guild.edit_role_positions(positions=posiciones, reason="CNF ordenar roles 1 arriba gif abajo")
+            await asyncio.sleep(1)
+            guild = await bot.fetch_guild(guild.id)
+            bot_member = guild.get_member(bot.user.id) or await guild.fetch_member(bot.user.id)
+            bot_top_pos = bot_member.top_role.position if bot_member else 99
+            posiciones2 = {}
+            for idx, datos in enumerate(roles_guardados):
+                rol = guild.get_role(creados_objs[datos["nombre"]].id) if datos["nombre"] in creados_objs else None
+                if rol:
+                    posiciones2[rol] = bot_top_pos - 1 - idx
+            if posiciones2:
+                await guild.edit_role_positions(positions=posiciones2, reason="CNF segunda pasada ordenar")
+    except Exception as e:
+        print(f"Error ordenando roles CNF: {e}")
+    refresh_role_ids(guild)
+    msg = ""
+    if creados:
+        msg += f"**Creados:**\n" + "\n".join([f"- {n}" for n in creados]) + "\n\n"
+    if ya_existian:
+        msg += f"**Ya existian (se reordenaron):**\n" + "\n".join([f"- {n}" for n in ya_existian])
+    await ctx.send(embed=embed_success(f"CNF Listo en {guild.name}", msg or "Sin cambios", ctx.author))
+@bot.command(name="r")
+async def r_cmd(ctx, action=None, user_arg=None, *, role_name=None):
+    if not await check_roles(ctx, ROLES_1_TO_7):
+        return
+    try:
+        if action is None or action.lower() not in ["add", "remove"]:
+            await ctx.send(embed=usage_embed(",r add (mencion) nombre rol", ctx.author))
+            return
+        action = action.lower()
+        target = None
+        if user_arg and "<@" in user_arg:
+            m = re.search(r"\d+", user_arg)
+            if m:
+                target = ctx.guild.get_member(int(m.group(0)))
+        if target is None:
+            await ctx.send(embed=usage_embed(",r add (mencion) nombre rol", ctx.author))
+            return
+        if not role_name:
+            await ctx.send(embed=usage_embed(",r add (mencion) nombre rol", ctx.author))
+            return
+        role = find_role(ctx.guild, role_name)
+        if not role:
+            await ctx.send(embed=embed_error("Rol no encontrado", ctx.author))
+            return
+        if action == "add":
+            if role in target.roles:
+                await ctx.send(embed=embed_error("Ya tiene el rol", ctx.author))
+                return
+            ok, razon = can_manage_role(ctx.author, role, ctx.guild.id)
+            if not ok:
+                await ctx.send(embed=embed_base("Bloqueado", razon, ctx.author))
+                return
+            await target.add_roles(role, reason=f"Rol agregado por {ctx.author}")
+            await ctx.send(embed=embed_action("Rol agregado", f"added {role.name}", target))
+        else:
+            if role not in target.roles:
+                await ctx.send(embed=embed_error("No tiene el rol", ctx.author))
+                return
+            ok, razon = can_manage_role(ctx.author, role, ctx.guild.id)
+            if not ok:
+                await ctx.send(embed=embed_base("Bloqueado", razon, ctx.author))
+                return
+            await target.remove_roles(role, reason=f"Rol quitado por {ctx.author}")
+            await ctx.send(embed=embed_action("Rol quitado", f"removed {role.name}", target))
+    except discord.Forbidden:
+        await ctx.send(embed=embed_error("Sin permisos - El rol del bot tiene que estar ARRIBA del Rol 1 y 2", ctx.author))
+    except Exception as e:
+        await ctx.send(embed=embed_error("Error", ctx.author))
+class RolesView(discord.ui.View):
+    def __init__(self, author, pages):
+        super().__init__(timeout=120)
+        self.author = author
+        self.pages = pages
+        self.current = 0
+        self.update_buttons()
+    def update_buttons(self):
+        self.prev_btn.disabled = self.current == 0
+        self.next_btn.disabled = self.current >= len(self.pages) - 1
+    def make_embed(self):
+        e = discord.Embed(title=f"Roles [{sum(len(p) for p in self.pages)}]", description="\n".join(self.pages[self.current]), color=0x111111)
+        e.set_footer(text=f"Pagina {self.current + 1}/{len(self.pages)} • requested • @{self.author.name}", icon_url=self.author.display_avatar.url if self.author.display_avatar else None)
+        return e
+    @discord.ui.button(emoji="⬅️", style=discord.ButtonStyle.secondary)
+    async def prev_btn(self, interaction, button):
+        if interaction.user.id != self.author.id:
+            await interaction.response.send_message(embed=embed_error("Solo quien lo pidio", interaction.user), ephemeral=True)
+            return
+        if self.current > 0:
+            self.current -= 1
+            self.update_buttons()
+            await interaction.response.edit_message(embed=self.make_embed(), view=self)
+    @discord.ui.button(emoji="➡️", style=discord.ButtonStyle.secondary)
+    async def next_btn(self, interaction, button):
+        if interaction.user.id != self.author.id:
+            await interaction.response.send_message(embed=embed_error("Solo quien lo pidio", interaction.user), ephemeral=True)
+            return
+        if self.current < len(self.pages) - 1:
+            self.current += 1
+            self.update_buttons()
+            await interaction.response.edit_message(embed=self.make_embed(), view=self)
+@bot.command(name="roles")
+async def roles_cmd(ctx, member: discord.Member = None):
+    if not await check_roles(ctx, ROLES_1_TO_7):
+        return
+    if member is not None:
+        roles = [r.mention for r in member.roles[1:]]
+        desc = "\n".join(roles) if roles else "Sin roles"
+        await ctx.send(embed=embed_with_footer(f"Roles de {member.display_name}", desc, ctx.author))
+        return
+    all_roles = [r for r in reversed(ctx.guild.roles) if not r.is_default()]
+    if not all_roles:
+        await ctx.send(embed=embed_with_footer("Roles", "Sin roles", ctx.author))
+        return
+    lines = []
+    for i, r in enumerate(all_roles, start=1):
+        lines.append(f"`{i}.` {r.mention} • `{len(r.members)}`")
+    per_page = 15
+    pages = [lines[i:i+per_page] for i in range(0, len(lines), per_page)]
+    view = RolesView(ctx.author, pages)
+    await ctx.send(embed=view.make_embed(), view=view)
+@bot.command(name="roleinfo")
+async def roleinfo_cmd(ctx, *, role_name=None):
+    if not await check_roles(ctx, ROLES_1_TO_7):
+        return
+    if not role_name:
+        await ctx.send(embed=usage_embed(",roleinfo (nombre del rol)", ctx.author))
+        return
+    role = find_role(ctx.guild, role_name)
+    if not role:
+        await ctx.send(embed=embed_error(f"Rol no encontrado", ctx.author))
+        return
+    e = embed_base(f"{role.name}", "", ctx.author)
+    e.add_field(name="ID", value=f"`{role.id}`", inline=True)
+    e.add_field(name="Miembros", value=f"`{len(role.members)}`", inline=True)
+    e.add_field(name="Color", value=f"`{str(role.color)}`", inline=True)
+    e.add_field(name="Creado", value=f"<t:{int(role.created_at.timestamp())}:F>", inline=False)
+    await ctx.send(embed=e)
+@bot.command(name="own")
+async def own_cmd(ctx, action=None, member: discord.Member = None):
+    if not is_main(ctx):
+        await ctx.send(embed=no_perm_embed(ctx.author))
+        return
+    gid = ctx.guild.id
+    gd = get_guild_data(gid)
+    if action == "list":
+        lst = [f"<@{i}>" for i in gd.get("owners", [])] or ["Vacio"]
+        lst.append(f"<@{MAIN_OWNER}> (MAIN en todos)")
+        await ctx.send(embed=embed_base(f"Owners de {ctx.guild.name}", "\n".join(lst), ctx.author))
+        return
+    if action == "clear":
+        gd["owners"] = []
+        save_data()
+        await ctx.send(embed=embed_success("Owners limpiados (solo este server)", "", ctx.author))
+        return
+    if action in ["add", "remove"] and member:
+        if action == "add":
+            if member.id not in gd["owners"] and member.id != MAIN_OWNER:
+                gd["owners"].append(member.id)
+                save_data()
+            await ctx.send(embed=embed_action("Owner agregado", "owner added", member))
+        else:
+            if member.id == MAIN_OWNER:
+                await ctx.send(embed=embed_error("No puedes quitar al MAIN", ctx.author))
+                return
+            if member.id in gd["owners"]:
+                gd["owners"].remove(member.id)
+                save_data()
+            await ctx.send(embed=embed_action("Owner quitado", "owner removed", member))
+        return
+    await ctx.send(embed=usage_embed(",own add (mencion) | ,own remove (mencion) | ,own list | ,own clear", ctx.author))
+@bot.command(name="perms")
+async def perms_cmd(ctx, action=None):
+    if not await check_main(ctx):
+        return
+    if action is None or action.lower() not in ["off", "on"]:
+        await ctx.send(embed=usage_embed(",perms off | ,perms on", ctx.author))
+        return
+    action = action.lower()
+    guild = ctx.guild
+    if action == "off":
+        guild_backup = {}
+        for role in guild.roles:
+            guild_backup[str(role.id)] = role.permissions.value
+        perms_backup[str(guild.id)] = guild_backup
+        save_perms_backup(perms_backup)
+        bot_top = guild.me.top_role if guild.me else None
+        count = 0
+        for role in guild.roles:
+            if role.is_default():
+                continue
+            if bot_top and role.id == bot_top.id:
+                continue
+            if role.managed:
+                continue
+            if role.permissions.value == 0:
+                continue
+            try:
+                await role.edit(permissions=discord.Permissions(0), reason=f"Perms off por {ctx.author}")
+                count += 1
+                await asyncio.sleep(0.5)
+            except:
+                pass
+        await ctx.send(embed=embed_success("Permisos apagados", f"`{count}` roles", ctx.author))
+        return
+    if action == "on":
+        guild_backup = perms_backup.get(str(guild.id))
+        if not guild_backup:
+            await ctx.send(embed=embed_error("Sin respaldo", ctx.author))
+            return
+        count = 0
+        for role in guild.roles:
+            val = guild_backup.get(str(role.id))
+            if val is None:
+                continue
+            try:
+                await role.edit(permissions=discord.Permissions(int(val)), reason=f"Perms on por {ctx.author}")
+                count += 1
+                await asyncio.sleep(0.5)
+            except:
+                pass
+        await ctx.send(embed=embed_success("Permisos restaurados", f"`{count}` roles", ctx.author))
+        return
