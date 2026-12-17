@@ -516,3 +516,156 @@ async def on_member_update(before, after):
                 await after.add_roles(role_removed, reason=f"Manual quitar bloqueado: {razon}")
             except:
                 pass
+LINK_WORDS = ["http://", "https://", "www.", "discord.gg", "discord.com/invite", ".com", ".gg"]
+@bot.event
+async def on_message(message):
+    if message.author.bot:
+        await bot.process_commands(message)
+        return
+    if message.guild is None:
+        await bot.process_commands(message)
+        return
+    try:
+        refresh_role_ids(message.guild)
+    except:
+        pass
+    gid = message.guild.id
+    is_main_or_owner = message.author.id == MAIN_OWNER or message.author.id in get_owners(gid)
+    if not is_main_or_owner:
+        content_lower = message.content.lower()
+        has_pic = has_pic_role(message.author)
+        has_gif = has_gif_role(message.author)
+        is_photo_attach = False
+        is_gif_attach = False
+        for att in message.attachments:
+            fname = att.filename.lower()
+            ctype = (att.content_type or "").lower()
+            if fname.endswith(".gif") or "gif" in ctype:
+                is_gif_attach = True
+            elif fname.endswith((".png", ".jpg", ".jpeg", ".webp")) or ctype.startswith("image/"):
+                is_photo_attach = True
+        is_photo_link = bool(re.search(r"https?://\S+\.(png|jpg|jpeg|webp)(\?\S*)?", content_lower))
+        is_gif_link = bool(re.search(r"https?://\S+\.gif(\?\S*)?", content_lower)) or "tenor.com" in content_lower or "giphy.com" in content_lower or "media.tenor" in content_lower or "tenor.gif" in content_lower
+        if (is_photo_attach or is_photo_link) and not has_pic:
+            try:
+                await message.delete()
+            except:
+                pass
+            return
+        if (is_gif_attach or is_gif_link) and not has_gif:
+            try:
+                await message.delete()
+            except:
+                pass
+            return
+        for st in getattr(message, "stickers", []):
+            try:
+                if st.format and str(st.format).lower().find("gif") != -1 and not has_gif:
+                    await message.delete()
+                    return
+            except:
+                pass
+    if message.author.id == MAIN_OWNER or message.author.id in get_owners(gid) or message.author.id in get_wl_pings(gid):
+        await bot.process_commands(message)
+        return
+    is_ping = "@everyone" in message.content or "@here" in message.content or message.mention_everyone or len(message.role_mentions) > 0
+    is_link = any(w in message.content.lower() for w in LINK_WORDS)
+    if is_ping or is_link:
+        try:
+            await message.delete()
+        except:
+            pass
+        if message.content.startswith(PREFIX):
+            return
+        return
+    await bot.process_commands(message)
+def find_role(guild, query):
+    if not query:
+        return None
+    if query.isdigit():
+        r = guild.get_role(int(query))
+        if r:
+            return r
+    if query.startswith("<@&") and query.endswith(">"):
+        try:
+            rid = int(query[3:-1])
+            r = guild.get_role(rid)
+            if r:
+                return r
+        except:
+            pass
+    r = discord.utils.get(guild.roles, name=query)
+    if r:
+        return r
+    for role in guild.roles:
+        if role.name.lower() == query.lower():
+            return role
+    for role in guild.roles:
+        if query.lower() in role.name.lower():
+            return role
+    return None
+def find_member(guild, query):
+    if not query:
+        return None
+    if query.isdigit():
+        m = guild.get_member(int(query))
+        if m:
+            return m
+    if query.startswith("<@") and query.endswith(">"):
+        try:
+            uid = int(query.replace("<@", "").replace("!", "").replace(">", ""))
+            m = guild.get_member(uid)
+            if m:
+                return m
+        except:
+            pass
+    m = discord.utils.get(guild.members, name=query)
+    if m:
+        return m
+    for mem in guild.members:
+        if mem.display_name.lower() == query.lower() or mem.name.lower() == query.lower():
+            return mem
+    return None
+@bot.command(name=".")
+async def guardar_roles_cmd(ctx):
+    if not await check_main(ctx):
+        return
+    if os.path.exists(ROLES_BACKUP_FILE):
+        await ctx.send(embed=embed_error("Ya guardaste una vez. Borra el archivo para volver a guardar.", ctx.author))
+        return
+    guild = ctx.guild
+    top10 = get_backup_roles(guild)
+    roles_guardados = []
+    for idx, rol in enumerate(top10):
+        roles_guardados.append({"nombre": rol.name, "color": rol.color.value, "permisos": rol.permissions.value, "mostrar_separado": rol.hoist, "mencionable": rol.mentionable, "orden": idx, "posicion": rol.position})
+    with open(ROLES_BACKUP_FILE, "w", encoding="utf-8") as f:
+        json.dump(roles_guardados, f, indent=4, ensure_ascii=False)
+    lista = "\n".join([f"{i+1}. {r['nombre']}" for i, r in enumerate(roles_guardados)])
+    await ctx.send(embed=embed_success("Guardados", f"`{len(roles_guardados)}` roles por jerarquia:\n{lista}\n\nYa puedes poner `,CNF` en el otro server", ctx.author))
+@bot.command(name="CNF")
+async def cnf_cmd(ctx):
+    if not await check_main(ctx):
+        return
+    if not os.path.exists(ROLES_BACKUP_FILE):
+        await ctx.send(embed=embed_error("No hay nada guardado. Primero pon `,.` en tu server principal.", ctx.author))
+        return
+    with open(ROLES_BACKUP_FILE, "r", encoding="utf-8") as f:
+        roles_guardados = json.load(f)
+    roles_guardados = sorted(roles_guardados, key=lambda x: x.get("orden", 0))
+    guild = ctx.guild
+    creados = []
+    ya_existian = []
+    creados_objs = {}
+    for datos in reversed(roles_guardados):
+        existente = discord.utils.get(guild.roles, name=datos["nombre"])
+        if existente:
+            ya_existian.append(datos["nombre"])
+            creados_objs[datos["nombre"]] = existente
+            continue
+        try:
+            nuevo = await guild.create_role(name=datos["nombre"], colour=discord.Colour(datos["color"]), permissions=discord.Permissions(datos["permisos"]), hoist=datos["mostrar_separado"], mentionable=datos["mencionable"], reason=f"Creado con ,CNF por {ctx.author}")
+            creados.append(datos["nombre"])
+            creados_objs[datos["nombre"]] = nuevo
+            await asyncio.sleep(0.7)
+        except Exception as e:
+            await ctx.send(embed=embed_error(f"No pude crear {datos['nombre']}: {e}", ctx.author))
