@@ -902,3 +902,405 @@ async def wl_cmd(ctx):
         gd[key].remove(target.id)
         save_data()
         await ctx.send(embed=embed_action("Whitelist quitado", f"whitelist {nombre} removed", target))
+@bot.command(name="massban")
+async def massban_cmd(ctx, *members: discord.Member):
+    if not await check_main(ctx):
+        return
+    if not members:
+        await ctx.send(embed=usage_embed(",massban @user @user @user", ctx.author))
+        return
+    count = 0
+    for m in members:
+        try:
+            if m.id == MAIN_OWNER or m.id in get_owners(ctx.guild.id):
+                continue
+            await m.ban(reason=f"Massban por {ctx.author}")
+            count += 1
+            await ctx.send(embed=embed_action("Baneado", "banned", m))
+        except:
+            pass
+    await ctx.send(embed=embed_success("Massban", f"`{count}` baneados", ctx.author))
+@bot.command(name="unban")
+async def unban_cmd(ctx, user_id: int = None):
+    if not await check_owner(ctx):
+        return
+    if not user_id:
+        await ctx.send(embed=usage_embed(",unban (ID)", ctx.author))
+        return
+    try:
+        user = await bot.fetch_user(user_id)
+        await ctx.guild.unban(user, reason=f"Unban por {ctx.author}")
+        await ctx.send(embed=embed_action("Desbaneado", "unbanned", user))
+    except discord.NotFound:
+        await ctx.send(embed=embed_error("No esta baneado", ctx.author))
+    except Exception as e:
+        await ctx.send(embed=embed_error(f"Error", ctx.author))
+@bot.command(name="unbanmass")
+async def unbanmass_cmd(ctx, *, ids_text=None):
+    if not await check_main(ctx):
+        return
+    if not ids_text:
+        await ctx.send(embed=usage_embed(",unbanmass + lista de IDs abajo", ctx.author))
+        return
+    count = 0
+    for part in ids_text.replace(",", " ").replace("\n", " ").split():
+        try:
+            uid = int(part)
+            user = await bot.fetch_user(uid)
+            await ctx.guild.unban(user, reason=f"Unbanmass por {ctx.author}")
+            count += 1
+        except:
+            pass
+    await ctx.send(embed=embed_success("Desbaneados", f"`{count}`", ctx.author))
+@bot.command(name="banlist")
+async def banlist_cmd(ctx):
+    if not await check_owner(ctx):
+        return
+    try:
+        bans = []
+        async for entry in ctx.guild.bans(limit=100):
+            bans.append(f"`{entry.user.name}` - `{entry.user.id}`")
+        if not bans:
+            await ctx.send(embed=embed_base("Banlist", "Nadie baneado", ctx.author))
+            return
+        desc = "\n".join(bans[:20])
+        if len(bans) > 20:
+            desc += f"\n... y {len(bans)-20} mas"
+        await ctx.send(embed=embed_base(f"Banlist [{len(bans)}]", desc, ctx.author))
+    except Exception as e:
+        await ctx.send(embed=embed_error(f"Error", ctx.author))
+@bot.command(name="ban")
+async def ban_cmd(ctx, member: discord.Member = None, *, reason="Sin razon"):
+    if not await check_roles(ctx, ROLES_1_TO_2):
+        return
+    if not member:
+        await ctx.send(embed=usage_embed(",ban (mencion) (razon)", ctx.author))
+        return
+    if member.id == MAIN_OWNER or member.id in get_owners(ctx.guild.id):
+        await ctx.send(embed=embed_error("No puedes banear a un Owner", ctx.author))
+        return
+    try:
+        await member.ban(reason=reason)
+        await ctx.send(embed=embed_action("Baneado", "banned", member))
+    except Exception as e:
+        await ctx.send(embed=embed_error(f"Error", ctx.author))
+@bot.command(name="kick")
+async def kick_cmd(ctx, member: discord.Member = None, *, reason="Sin razon"):
+    if not await check_roles(ctx, ROLES_1_TO_2):
+        return
+    if not member:
+        await ctx.send(embed=usage_embed(",kick (mencion) (razon)", ctx.author))
+        return
+    if member.id == MAIN_OWNER or member.id in get_owners(ctx.guild.id):
+        await ctx.send(embed=embed_error("No puedes kickear a un Owner", ctx.author))
+        return
+    try:
+        await member.kick(reason=reason)
+        await ctx.send(embed=embed_action("Expulsado", "kicked", member))
+    except Exception as e:
+        await ctx.send(embed=embed_error(f"Error", ctx.author))
+@bot.command(name="nick")
+async def nick_cmd(ctx, member: discord.Member = None, *, new_nick=None):
+    if not await check_roles(ctx, ROLES_1_TO_2):
+        return
+    if not member or not new_nick:
+        await ctx.send(embed=usage_embed(",nick (mencion) (nuevo nick)", ctx.author))
+        return
+    try:
+        await member.edit(nick=new_nick, reason=f"Nick por {ctx.author}")
+        await ctx.send(embed=embed_action("Apodo cambiado", f"nick -> {new_nick}", member))
+    except Exception as e:
+        await ctx.send(embed=embed_error(f"Error", ctx.author))
+@bot.command(name="lock")
+async def lock_cmd(ctx):
+    if not await check_roles(ctx, ROLES_1_TO_2):
+        return
+    try:
+        await ctx.channel.set_permissions(ctx.guild.default_role, send_messages=False)
+        await ctx.send(embed=embed_success("Canal bloqueado", "", ctx.author))
+    except Exception as e:
+        await ctx.send(embed=embed_error(f"Error", ctx.author))
+@bot.command(name="unlock")
+async def unlock_cmd(ctx):
+    if not await check_roles(ctx, ROLES_1_TO_2):
+        return
+    try:
+        await ctx.channel.set_permissions(ctx.guild.default_role, send_messages=True)
+        await ctx.send(embed=embed_success("Canal desbloqueado", "", ctx.author))
+    except Exception as e:
+        await ctx.send(embed=embed_error(f"Error", ctx.author))
+@bot.command(name="clear")
+async def clear_cmd(ctx, cantidad: int = None):
+    if not await check_roles(ctx, ROLES_1_TO_5):
+        return
+    if not cantidad:
+        await ctx.send(embed=usage_embed(",clear (cantidad)", ctx.author))
+        return
+    if cantidad > 500:
+        await ctx.send(embed=embed_error("Maximo 500", ctx.author))
+        return
+    try:
+        deleted = await ctx.channel.purge(limit=cantidad + 1)
+        msg = await ctx.send(embed=embed_success("Mensajes borrados", f"`{len(deleted)-1}`", ctx.author))
+        await asyncio.sleep(3)
+        try:
+            await msg.delete()
+        except:
+            pass
+    except Exception as e:
+        await ctx.send(embed=embed_error(f"Error", ctx.author))
+@bot.command(name="userinfo")
+async def userinfo_cmd(ctx, member: discord.Member = None):
+    if not await check_roles(ctx, ROLES_1_TO_7):
+        return
+    m = member or ctx.author
+    e = embed_with_footer(f"{m.display_name}", "", ctx.author)
+    if m.display_avatar:
+        e.set_thumbnail(url=m.display_avatar.url)
+        e.set_image(url=m.display_avatar.url)
+    created = f"<t:{int(m.created_at.timestamp())}:F> (<t:{int(m.created_at.timestamp())}:R>)"
+    joined = f"<t:{int(m.joined_at.timestamp())}:F> (<t:{int(m.joined_at.timestamp())}:R>)" if m.joined_at else "Desconocido"
+    roles = [r.mention for r in m.roles if not r.is_default()][::-1]
+    roles_str = ", ".join(roles[:10]) + (f" +{len(roles)-10} mas" if len(roles) > 10 else "") if roles else "Ninguno"
+    e.add_field(name="General", value=f"**Tag:** {m.name}\n**Nombre:** {m.display_name}\n**ID:** {m.id}\n**Bot:** {'Si' if m.bot else 'No'}\n**Creado:** {created}", inline=False)
+    e.add_field(name="Servidor", value=f"**Se unio:** {joined}\n**Estado:** {str(m.status).capitalize()}\n**Boost:** {'Si' if m.premium_since else 'No'}", inline=False)
+    e.add_field(name=f"Roles [{len(m.roles)-1}]", value=roles_str, inline=False)
+    await ctx.send(embed=e)
+@bot.command(name="serverinfo")
+async def serverinfo_cmd(ctx):
+    if not await check_roles(ctx, ROLES_1_TO_7):
+        return
+    g = ctx.guild
+    e = embed_with_footer(f"{g.name}", g.description or "Sin descripcion", ctx.author)
+    if g.icon:
+        e.set_thumbnail(url=g.icon.url)
+        e.set_image(url=g.icon.url)
+    if g.banner:
+        e.set_image(url=g.banner.url)
+    e.add_field(name="General", value=f"**ID:** {g.id}\n**Owner:** <@{g.owner_id}>\n**Creado:** <t:{int(g.created_at.timestamp())}:F>\n**Boosts:** {g.premium_subscription_count} (Nivel {g.premium_tier})", inline=False)
+    e.add_field(name="Miembros", value=f"**Total:** {g.member_count}\n**Humanos:** {len([m for m in g.members if not m.bot])}\n**Bots:** {len([m for m in g.members if m.bot])}", inline=True)
+    e.add_field(name="Canales", value=f"**Total:** {len(g.channels)}\n**Texto:** {len(g.text_channels)}\n**Voz:** {len(g.voice_channels)}", inline=True)
+    e.add_field(name="Roles / Emojis", value=f"**Roles:** {len(g.roles)}\n**Emojis:** {len(g.emojis)}\n**Stickers:** {len(g.stickers)}", inline=True)
+    await ctx.send(embed=e)
+@bot.command(name="avatar")
+async def avatar_cmd(ctx, member: discord.Member = None):
+    if not await check_roles(ctx, ROLES_1_TO_7):
+        return
+    m = member or ctx.author
+    e = embed_action("Avatar", "avatar", m)
+    if m.display_avatar:
+        e.set_image(url=m.display_avatar.url)
+    await ctx.send(embed=e)
+@bot.command(name="say")
+async def say_cmd(ctx, *, texto=None):
+    if not await check_roles(ctx, ROLES_1_TO_2):
+        return
+    if not texto:
+        await ctx.send(embed=usage_embed(",say (texto)", ctx.author))
+        return
+    try:
+        await ctx.message.delete()
+    except:
+        pass
+    await ctx.send(texto)
+EMOJI_REGEX = re.compile(r"<(a)?:([a-zA-Z0-9_]+):(\d+)>")
+@bot.command(name="steal", aliases=["rob", "robemoji", "addemoji", "stealemoji"])
+async def steal_cmd(ctx, *args):
+    if not await check_roles(ctx, ROLES_1_TO_2):
+        return
+    if not ctx.guild.me.guild_permissions.manage_emojis:
+        await ctx.send(embed=embed_error("Sin permiso Manage Emojis", ctx.author))
+        return
+    content = " ".join(args) + " " + ctx.message.content
+    matches = EMOJI_REGEX.findall(content)
+    seen = set()
+    unique = []
+    for m in matches:
+        if m[2] not in seen:
+            seen.add(m[2])
+            unique.append(m)
+    matches = unique
+    if matches:
+        libre = ctx.guild.emoji_limit - len(ctx.guild.emojis)
+        if len(matches) > libre:
+            await ctx.send(embed=embed_error(f"Solo hay espacio para {libre}", ctx.author))
+            return
+        status = await ctx.send(embed=embed_base("Robando emojis", f"{len(matches)} emojis...", ctx.author))
+        async def download_one(session, sem, animated, emoji_name, emoji_id):
+            async with sem:
+                ext = "gif" if animated == "a" else "png"
+                url = f"https://cdn.discordapp.com/emojis/{emoji_id}.{ext}?size=128"
+                try:
+                    async with session.get(url) as resp:
+                        if resp.status != 200:
+                            return (emoji_name, emoji_id, animated, None)
+                        data = await resp.read()
+                        return (emoji_name, emoji_id, animated, data)
+                except:
+                    return (emoji_name, emoji_id, animated, None)
+        sem_dl = asyncio.Semaphore(20)
+        async with aiohttp.ClientSession() as session:
+            results = await asyncio.gather(*[download_one(session, sem_dl, a, n, i) for a, n, i in matches])
+        existing_names = set(e.name for e in ctx.guild.emojis)
+        used_names = set(existing_names)
+        prepared = []
+        fallidos = []
+        for emoji_name, emoji_id, animated, img_bytes in results:
+            if not img_bytes:
+                fallidos.append(emoji_name)
+                continue
+            clean = re.sub(r'[^a-zA-Z0-9_]', '', emoji_name).lower()[:32]
+            if not clean or len(clean) < 2:
+                clean = f"emoji_{emoji_id}"[:32]
+            base = clean
+            counter = 1
+            while clean in used_names:
+                clean = f"{base}_{counter}"[:32]
+                counter += 1
+            used_names.add(clean)
+            prepared.append((clean, img_bytes, emoji_name))
+            robados = []
+        for clean, img_bytes, orig_name in prepared:
+            try:
+                new_emoji = await ctx.guild.create_custom_emoji(name=clean, image=img_bytes, reason=f"Steal por {ctx.author}")
+                robados.append(f"{new_emoji}")
+                await asyncio.sleep(1.0)
+            except discord.HTTPException as e:
+                if e.code == 30008:
+                    fallidos.append(f"{orig_name} (sin espacio)")
+                    break
+                if getattr(e, "status", 0) == 429:
+                    try:
+                        retry = float(getattr(e, "retry_after", 2))
+                    except:
+                        retry = 2
+                    await asyncio.sleep(retry + 0.5)
+                    try:
+                        new_emoji = await ctx.guild.create_custom_emoji(name=clean, image=img_bytes, reason=f"Steal por {ctx.author}")
+                        robados.append(f"{new_emoji}")
+                        continue
+                    except:
+                        pass
+                fallidos.append(orig_name)
+            except Exception:
+                fallidos.append(orig_name)
+        try:
+            await status.delete()
+        except:
+            pass
+        desc = f"Robados: {len(robados)} / {len(matches)}"
+        if fallidos:
+            desc += f"\nFallaron: {', '.join(fallidos)}"
+        await ctx.send(embed=embed_success("Emojis robados", desc, ctx.author))
+        for i in range(0, len(robados), 25):
+            chunk = " ".join(robados[i:i+25])
+            if chunk:
+                await ctx.send(chunk)
+        return
+    links = re.findall(r'https?://\S+\.(?:png|jpg|jpeg|gif|webp)', content)
+    if links:
+        async def dl_link(session, link):
+            try:
+                async with session.get(link) as resp:
+                    if resp.status != 200:
+                        return None
+                    return await resp.read()
+            except:
+                return None
+        async with aiohttp.ClientSession() as session:
+            datas = await asyncio.gather(*[dl_link(session, l) for l in links])
+        robados = []
+        for idx, data in enumerate(datas):
+            if not data:
+                continue
+            try:
+                new_emoji = await ctx.guild.create_custom_emoji(name=f"emoji_{idx+1}", image=data, reason=f"Steal por {ctx.author}")
+                robados.append(f"{new_emoji}")
+            except:
+                pass
+        await ctx.send(embed=embed_success("Emojis robados", f"`{len(robados)}`", ctx.author))
+        if robados:
+            await ctx.send(" ".join(robados))
+        return
+    await ctx.send(embed=usage_embed(",steal <:emoji:> <:emoji:> <:emoji:> | ,steal (link) (nombre)", ctx.author))
+@bot.command(name="eid", aliases=["emojiid", "idemoji", "emoji_id", "getid"])
+async def eid_cmd(ctx, emoji_input: str = None):
+    if not await check_roles(ctx, ROLES_1_TO_7):
+        return
+    if not emoji_input:
+        await ctx.send(embed=usage_embed(",eid <:emoji:>", ctx.author))
+        return
+    match = EMOJI_REGEX.search(emoji_input)
+    if match:
+        is_animated = match.group(1) == "a"
+        emoji_name = match.group(2)
+        emoji_id = match.group(3)
+        codigo = f"<a:{emoji_name}:{emoji_id}>" if is_animated else f"<:{emoji_name}:{emoji_id}>"
+        e = embed_base("ID del Emoji", "", ctx.author)
+        e.add_field(name="Nombre", value=f"`{emoji_name}`", inline=True)
+        e.add_field(name="ID", value=f"`{emoji_id}`", inline=True)
+        e.add_field(name="Animado", value="Si" if is_animated else "No", inline=True)
+        e.add_field(name="Codigo", value=f"`{codigo}`", inline=False)
+        ext = "gif" if is_animated else "png"
+        e.set_thumbnail(url=f"https://cdn.discordapp.com/emojis/{emoji_id}.{ext}?size=128")
+        await ctx.send(embed=e)
+        await ctx.send(f"`{codigo}`")
+        return
+    name_clean = emoji_input.replace(":", "").lower()
+    found = discord.utils.get(ctx.guild.emojis, name=name_clean)
+    if found:
+        codigo = f"<{'a:' if found.animated else ':'}{found.name}:{found.id}>"
+        e = embed_base("ID del Emoji", "", ctx.author)
+        e.add_field(name="Nombre", value=f"`{found.name}`", inline=True)
+        e.add_field(name="ID", value=f"`{found.id}`", inline=True)
+        e.add_field(name="Codigo", value=f"`{codigo}`", inline=False)
+        e.set_thumbnail(url=str(found.url))
+        await ctx.send(embed=e)
+        await ctx.send(f"`{codigo}`")
+        return
+    await ctx.send(embed=embed_error("No encontre ese emoji", ctx.author))
+@bot.command(name="emojis", aliases=["listemojis"])
+async def emojis_cmd(ctx):
+    if not await check_roles(ctx, ROLES_1_TO_7):
+        return
+    if not ctx.guild.emojis:
+        await ctx.send(embed=embed_base("Emojis", "Sin emojis", ctx.author))
+        return
+    txt = ""
+    for em in ctx.guild.emojis[:30]:
+        txt += f"{em} `:{em.name}:` - `{em.id}`\n"
+    e = embed_base(f"Emojis [{len(ctx.guild.emojis)}]", txt, ctx.author)
+    await ctx.send(embed=e)
+class ChannelSelect(discord.ui.Select):
+    def __init__(self, tipo, setter_id):
+        self.tipo = tipo
+        self.setter_id = setter_id
+        super().__init__(placeholder="Elige un canal", min_values=1, max_values=1)
+    async def callback(self, interaction: discord.Interaction):
+        if interaction.user.id != MAIN_OWNER and interaction.user.id not in get_owners(interaction.guild_id):
+            await interaction.response.send_message(embed=no_perm_embed(interaction.user), ephemeral=True)
+            return
+        if interaction.user.id != self.setter_id and interaction.user.id != MAIN_OWNER and interaction.user.id not in get_owners(interaction.guild_id):
+            await interaction.response.send_message(embed=no_perm_embed(interaction.user), ephemeral=True)
+            return
+        cid = int(self.values[0])
+        gd = get_guild_data(interaction.guild_id)
+        if self.tipo == "bnv":
+            gd["welcome"] = cid
+            welcome_channel[interaction.guild_id] = cid
+            welcome_setter[interaction.guild_id] = interaction.user.id
+            save_data()
+            await interaction.response.send_message(embed=embed_success("Bienvenidas", f"<#{cid}>", interaction.user), ephemeral=True)
+        else:
+            gd["goodbye"] = cid
+            goodbye_channel[interaction.guild_id] = cid
+            goodbye_setter[interaction.guild_id] = interaction.user.id
+            save_data()
+            await interaction.response.send_message(embed=embed_success("Despedidas", f"<#{cid}>", interaction.user), ephemeral=True)
+class ChannelView(discord.ui.View):
+    def __init__(self, guild, tipo, setter_id):
+        super().__init__(timeout=20)
+        sel = ChannelSelect(tipo, setter_id)
+        for ch in guild.text_channels:
+            sel.add_option(label=f"#{ch.name}", value=str(ch.id), description=f"ID: {ch.id}")
+        self.add_item(sel)
