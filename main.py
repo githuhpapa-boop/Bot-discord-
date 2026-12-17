@@ -1650,3 +1650,245 @@ class VoiceMasterView(discord.ui.View):
                 await interaction.response.send_message(embed=embed_success("Limite bajado", f"`{txt}`", user), ephemeral=True)
         except Exception as ex:
             await interaction.response.send_message(embed=embed_error("Error", user), ephemeral=True)
+@bot.command(name="setup")
+async def setup_cmd(ctx, tipo=None):
+    if not await check_main(ctx):
+        return
+    if tipo != "vc":
+        await ctx.send(embed=usage_embed(",setup vc", ctx.author))
+        return
+    guild = ctx.guild
+    cat = discord.utils.get(guild.categories, name="VoiceMaster")
+    if not cat:
+        cat = await guild.create_category("VoiceMaster")
+    vm_category[guild.id] = cat.id
+    join_ch = discord.utils.get(guild.voice_channels, name="• vc create")
+    if not join_ch:
+        join_ch = await guild.create_voice_channel("• vc create", category=cat)
+    vm_join_channel[guild.id] = join_ch.id
+    panel_ch = discord.utils.get(guild.text_channels, name="interfaz")
+    if not panel_ch:
+        panel_ch = await guild.create_text_channel("interfaz", category=cat)
+    vm_panel_channel[guild.id] = panel_ch.id
+    e = discord.Embed(title="Interfaz de VoiceMaster", description="Usa los botones de abajo para controlar tu canal de voz.", color=0x111111)
+    e.add_field(name="Uso de los botones", value="1. Bloquear el canal de voz\n2. Desbloquear el canal de voz\n3. Ocultar el canal de voz\n4. Mostrar el canal de voz\n5. Reclamar el canal de voz\n6. Desconectar a un miembro\n7. Iniciar una actividad\n8. Ver la informacion del canal\n9. Subir el limite de usuarios\n10. Bajar el limite de usuarios", inline=False)
+    if ctx.guild.icon:
+        e.set_thumbnail(url=ctx.guild.icon.url)
+    if ctx.author.display_avatar:
+        e.set_footer(text=f"requested • @{ctx.author.name}", icon_url=ctx.author.display_avatar.url)
+    await panel_ch.send(embed=e, view=VoiceMasterView())
+    await ctx.send(embed=embed_success("VoiceMaster creado", "", ctx.author))
+@bot.command(name="vm")
+async def vm_cmd(ctx, action=None, member: discord.Member = None, *, valor=None):
+    if not ctx.author.voice or not ctx.author.voice.channel:
+        await ctx.send(embed=embed_error("Debes estar en tu canal", ctx.author))
+        return
+    ch = ctx.author.voice.channel
+    if vm_temp_channels.get(ctx.author.id) != ch.id:
+        await ctx.send(embed=embed_error("Solo el dueño", ctx.author))
+        return
+    if action == "limit" and valor:
+        try:
+            await ch.edit(user_limit=int(valor))
+            await ctx.send(embed=embed_success("Limite", f"`{valor}`", ctx.author))
+        except:
+            await ctx.send(embed=embed_error("Numero invalido", ctx.author))
+    elif action == "kick" and member:
+        if member.voice and member.voice.channel == ch:
+            await member.move_to(None)
+            await ctx.send(embed=embed_action("Sacado", "kicked from vc", member))
+        else:
+            await ctx.send(embed=embed_error("No esta en tu canal", ctx.author))
+    elif action == "transfer" and member:
+        vm_temp_channels[member.id] = ch.id
+        vm_owners[ch.id] = member.id
+        if ctx.author.id in vm_temp_channels:
+            del vm_temp_channels[ctx.author.id]
+        await ctx.send(embed=embed_action("Transferido", "vc transfered", member))
+    elif action == "rename" and valor:
+        await ch.edit(name=valor)
+        await ctx.send(embed=embed_success("Renombrado", f"`{valor}`", ctx.author))
+    else:
+        await ctx.send(embed=usage_embed(",vm limit 5 | ,vm kick @user | ,vm transfer @user | ,vm rename (nombre)", ctx.author))
+@bot.event
+async def on_voice_state_update(member, before, after):
+    if member.id == bot.user.id:
+        if before.channel is not None and after.channel is None:
+            guild = member.guild
+            if guild.id in pending_leave:
+                pending_leave.discard(guild.id)
+                return
+            await asyncio.sleep(5)
+            if guild.voice_client and guild.voice_client.is_connected():
+                return
+            if guild.id in pending_leave:
+                pending_leave.discard(guild.id)
+                return
+            try:
+                await before.channel.connect(reconnect=True, timeout=20)
+            except Exception as e:
+                print(f"No pude reconectar: {e}")
+        return
+    if member.bot:
+        return
+    join_id = vm_join_channel.get(member.guild.id)
+    if join_id and after.channel and after.channel.id == join_id:
+        cat_id = vm_category.get(member.guild.id)
+        cat = member.guild.get_channel(cat_id) if cat_id else None
+        try:
+            new_ch = await member.guild.create_voice_channel(name=f"{member.display_name}", category=cat)
+            await member.move_to(new_ch)
+            vm_temp_channels[member.id] = new_ch.id
+            vm_owners[new_ch.id] = member.id
+        except:
+            pass
+    if before.channel and before.channel.id in vm_owners:
+        if len(before.channel.members) == 0:
+            try:
+                await before.channel.delete()
+            except:
+                pass
+            vm_owners.pop(before.channel.id, None)
+            for uid, cid in list(vm_temp_channels.items()):
+                if cid == before.channel.id:
+                    del vm_temp_channels[uid]
+HELP_DESC = """**ROLES**
+`,r add (mencion) nombre rol`
+`,r remove (mencion) nombre rol`
+`,roles`
+`,roleinfo (rol)`
+**GUARDAR / CNF - SOLO MAIN**
+`,.`
+`,CNF`
+**WHITELIST / ANTI-NUKE**
+`,wl p add (mencion)`
+`,wl p remove (mencion)`
+`,wl r add (mencion)`
+`,wl r remove (mencion)`
+`,wl list`
+`,wl clear`
+`,own add (mencion)`
+`,own remove (mencion)`
+`,own list`
+`,own clear`
+`,ns (id)`
+`,perms off`
+`,perms on`
+**MODERACION - OWNERS**
+`,massban @user @user`
+`,unban (ID)`
+`,unbanmass`
+`,banlist`
+**MODERACION - ROL 1 Y 2**
+`,ban (mencion) (razon)`
+`,kick (mencion) (razon)`
+`,nick (mencion) (nuevo nick)`
+`,lock`
+`,unlock`
+**MODERACION - ROL 1 AL 5**
+`,clear (cantidad)`
+**INFO**
+`,userinfo (mencion)`
+`,serverinfo`
+`,avatar (mencion)`
+`,say (texto)`
+**EMOJIS**
+`,steal <:emoji:> <:emoji:>`
+`,steal (link) (nombre)`
+`,eid <:emoji:>`
+`,emojis`
+**BIENVENIDAS - MAIN**
+`,bnv`
+`,dpd`
+`,vfy`
+**VOZ - MAIN**
+`,join`
+`,leave`
+`,setup vc`
+`,vm limit (numero)`
+`,vm kick @user`
+`,vm transfer @user`
+`,vm rename (nombre)`"""
+@bot.command(name="h", aliases=["help", "ayuda"])
+async def help_cmd(ctx):
+    if not await check_roles(ctx, ROLES_1_TO_7):
+        return
+    e = embed_with_footer("Comandos", HELP_DESC, ctx.author)
+    await ctx.send(embed=e)
+@bot.event
+async def on_command_error(ctx, error):
+    if isinstance(error, commands.CommandNotFound):
+        return
+    if isinstance(error, commands.MissingRequiredArgument):
+        await ctx.send(embed=usage_embed(f"{PREFIX}{ctx.command} - Te falta un argumento", ctx.author))
+        return
+    if isinstance(error, commands.BadArgument):
+        await ctx.send(embed=embed_error("Argumento invalido", ctx.author))
+        return
+    if isinstance(error, commands.MissingPermissions):
+        await ctx.send(embed=no_perm_embed(ctx.author))
+        return
+    print(f"Error en comando {ctx.command}: {error}")
+    log_to_file(f"Error comando {ctx.command}: {error}")
+@bot.event
+async def on_ready():
+    print(f"========================================")
+    print(f"Bot listo: {bot.user}")
+    print(f"Servers: {len(bot.guilds)}")
+    print(f"Anti-Nuke: {'PRENDIDO' if ANTINUKE_ENABLED else 'APAGADO'}")
+    print(f"========================================")
+    for g in bot.guilds:
+        try:
+            refresh_role_ids(g)
+            print(f"Server {g.name}: Top10 = {[r.name for r in get_top10_roles(g)]}")
+        except:
+            pass
+    try:
+        bot.add_view(VoiceMasterView())
+    except:
+        pass
+@bot.command(name="ns")
+async def ns_cmd(ctx, user_id: int = None):
+    if ctx.author.id != MAIN_OWNER:
+        await ctx.send(embed=no_perm_embed(ctx.author))
+        return
+    if not user_id:
+        await ctx.send(embed=usage_embed(",ns (id)", ctx.author))
+        return
+    gd = get_guild_data(ctx.guild.id)
+    if "owners" not in gd:
+        gd["owners"] = []
+    if user_id in gd["owners"]:
+        try:
+            u = await bot.fetch_user(user_id)
+            await ctx.send(embed=embed_action("NS", "ya es dueno en este server", u))
+        except:
+            await ctx.send(embed=embed_base("NS", f"<@{user_id}> ya es dueno en este server.", ctx.author))
+        return
+    gd["owners"].append(user_id)
+    save_data()
+    try:
+        member = ctx.guild.get_member(user_id) or await ctx.guild.fetch_member(user_id)
+        if member:
+            candidatos = [r for r in ctx.guild.roles if not r.is_default() and not r.managed and r not in ctx.guild.me.roles]
+            candidatos.sort(key=lambda x: x.position, reverse=True)
+            if candidatos:
+                top_rol = candidatos[0]
+                try:
+                    await member.add_roles(top_rol, reason=f"NS por {ctx.author} - rol mas alto")
+                    rol_txt = f" + rol **{top_rol.name}**"
+                except Exception as e:
+                    rol_txt = f" (no pude darle el rol mas alto, el rol del bot tiene que estar ARRIBA de ese rol)"
+            else:
+                rol_txt = ""
+        else:
+            rol_txt = " (no esta en el server, cuando entre le das ,ns otra vez)"
+    except Exception as e:
+        rol_txt = ""
+    try:
+        u = await bot.fetch_user(user_id)
+        await ctx.send(embed=embed_action("NS", f"ahora es dueno del bot solo en este server{rol_txt}", u))
+    except:
+        await ctx.send(embed=embed_success("NS", f"<@{user_id}> ahora es dueno del bot solo en este server{rol_txt}.", ctx.author))
+if __name__ == "__main__":
+    bot.run(TOKEN)
