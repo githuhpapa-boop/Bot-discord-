@@ -1901,7 +1901,8 @@ async def on_ready():
     try:
         bot.add_view(VoiceMasterView())
     except:
-        pass@bot.command(name="ns")
+        pass
+@bot.command(name="ns")
 async def ns_cmd(ctx, user_id: int = None):
     if ctx.author.id != MAIN_OWNER:
         await ctx.send(embed=no_perm_embed(ctx.author))
