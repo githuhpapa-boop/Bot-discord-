@@ -329,6 +329,7 @@ def can_manage_role(giver, target_role, gid=None):
     return False, "Sin permiso para dar ese rol"
 def can_give_role(giver, target_role, gid=None):
     return can_manage_role(giver, target_role, gid)
+_member_locks = {}
 async def antinuke_check(guild, user, action_name):
     if not ANTINUKE_ENABLED:
         return False
@@ -447,75 +448,79 @@ async def on_guild_role_update(before, after):
 async def on_member_update(before, after):
     if after.bot:
         return
-    try:
-        refresh_role_ids(after.guild)
-    except:
-        pass
-    added = [r for r in after.roles if r not in before.roles]
-    removed = [r for r in before.roles if r not in after.roles]
-    added_protegidos = [r for r in added if not r.is_default()]
-    removed_protegidos = [r for r in removed if not r.is_default()]
-    if not added_protegidos and not removed_protegidos:
-        return
-    giver = None
-    try:
-        async for entry in after.guild.audit_logs(limit=5, action=discord.AuditLogAction.member_role_update):
-            if (datetime.now(entry.created_at.tzinfo) - entry.created_at).total_seconds() > 15:
-                continue
-            if entry.target.id != after.id:
-                continue
-            giver = entry.user
-            break
-    except:
-        pass
-    if giver is None:
+    lock = _member_locks.get(after.id)
+    if lock is None:
+        lock = asyncio.Lock()
+        _member_locks[after.id] = lock
+    async with lock:
+        try:
+            refresh_role_ids(after.guild)
+        except:
+            pass
+        added = [r for r in after.roles if r not in before.roles]
+        removed = [r for r in before.roles if r not in after.roles]
+        added_protegidos = [r for r in added if not r.is_default()]
+        removed_protegidos = [r for r in removed if not r.is_default()]
+        if not added_protegidos and not removed_protegidos:
+            return
+        await asyncio.sleep(1.5)
+        try:
+            fresh = after.guild.get_member(after.id) or await after.guild.fetch_member(after.id)
+            if fresh:
+                after = fresh
+        except:
+            pass
+        giver = None
+        try:
+            async for entry in after.guild.audit_logs(limit=10, action=discord.AuditLogAction.member_role_update):
+                if (datetime.now(entry.created_at.tzinfo) - entry.created_at).total_seconds() > 10:
+                    continue
+                if entry.target.id != after.id:
+                    continue
+                giver = entry.user
+                break
+        except:
+            pass
+        if giver is None:
+            return
+        if giver.id == bot.user.id or giver.id == MAIN_OWNER:
+            return
+        if giver.id in get_owners(after.guild.id):
+            for role_added in added_protegidos:
+                if role_added.id in ROLE_NUM and ROLE_NUM.get(role_added.id) == 1:
+                    try:
+                        await after.remove_roles(role_added, reason="Manual owner: Rol 1 bloqueado")
+                    except:
+                        pass
+            for role_removed in removed_protegidos:
+                if role_removed.id in ROLE_NUM and ROLE_NUM.get(role_removed.id) == 1:
+                    try:
+                        await after.add_roles(role_removed, reason="Manual owner quitar: Rol 1 bloqueado")
+                    except:
+                        pass
+            return
+        try:
+            giver_member = after.guild.get_member(giver.id) or await after.guild.fetch_member(giver.id)
+        except:
+            return
+        if giver_member is None:
+            return
         for role_added in added_protegidos:
-            try:
-                await after.remove_roles(role_added, reason="Manual: sin audit log, revert")
-            except:
-                pass
-        for role_removed in removed_protegidos:
-            try:
-                await after.add_roles(role_removed, reason="Manual quitar: sin audit log, revert")
-            except:
-                pass
-        return
-    if giver.id == bot.user.id or giver.id == MAIN_OWNER:
-        return
-    if giver.id in get_owners(after.guild.id):
-        for role_added in added_protegidos:
-            if role_added.id in ROLE_NUM and ROLE_NUM.get(role_added.id) == 1:
+            ok, razon = can_manage_role(giver_member, role_added, after.guild.id)
+            if not ok:
                 try:
-                    await after.remove_roles(role_added, reason="Manual owner: Rol 1 bloqueado")
+                    if role_added in after.roles:
+                        await after.remove_roles(role_added, reason=f"Manual bloqueado: {razon}")
                 except:
                     pass
         for role_removed in removed_protegidos:
-            if role_removed.id in ROLE_NUM and ROLE_NUM.get(role_removed.id) == 1:
+            ok, razon = can_manage_role(giver_member, role_removed, after.guild.id)
+            if not ok:
                 try:
-                    await after.add_roles(role_removed, reason="Manual owner quitar: Rol 1 bloqueado")
+                    if role_removed not in after.roles:
+                        await after.add_roles(role_removed, reason=f"Manual quitar bloqueado: {razon}")
                 except:
                     pass
-        return
-    try:
-        giver_member = after.guild.get_member(giver.id) or await after.guild.fetch_member(giver.id)
-    except:
-        return
-    if giver_member is None:
-        return
-    for role_added in added_protegidos:
-        ok, razon = can_manage_role(giver_member, role_added, after.guild.id)
-        if not ok:
-            try:
-                await after.remove_roles(role_added, reason=f"Manual bloqueado: {razon}")
-            except:
-                pass
-    for role_removed in removed_protegidos:
-        ok, razon = can_manage_role(giver_member, role_removed, after.guild.id)
-        if not ok:
-            try:
-                await after.add_roles(role_removed, reason=f"Manual quitar bloqueado: {razon}")
-            except:
-                pass
 LINK_WORDS = ["http://", "https://", "www.", "discord.gg", "discord.com/invite", ".com", ".gg"]
 @bot.event
 async def on_message(message):
