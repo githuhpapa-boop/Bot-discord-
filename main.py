@@ -307,9 +307,29 @@ def can_manage_role(giver, target_role, gid=None):
     giver_num = get_highest_role_num(giver)
     if giver_num in [1, 2]:
         if not has_wl:
-            return False, "Rol 1/2 sin whitelist no puede dar ni quitar ningun rol"
-        return True, ""
-    if giver_num in [3, 4, 5, 6, 7]:
+            return False, "Rol 1/2 sin whitelist r no puede dar ni quitar ningun rol"
+        rol_giver_id = 0
+        for rid, num in ROLE_NUM.items():
+            if num == giver_num:
+                rol_giver_id = rid
+                break
+        rol_giver = giver.guild.get_role(rol_giver_id) if rol_giver_id else None
+        if rol_giver is not None and target_role.position < rol_giver.position:
+            return True, ""
+        return False, f"Con Rol {giver_num} + whitelist r solo puedes dar / quitar roles abajo del Rol {giver_num}"
+    if giver_num == 3:
+        if not has_atz and not has_wl:
+            return False, "Sin ATZ no puedes dar ni quitar ningun rol"
+        rol_3_id = 0
+        for rid, num in ROLE_NUM.items():
+            if num == 3:
+                rol_3_id = rid
+                break
+        rol_3 = giver.guild.get_role(rol_3_id) if rol_3_id else None
+        if rol_3 is not None and target_role.position < rol_3.position:
+            return True, ""
+        return False, "Con Rol 3 + ATZ solo puedes dar / quitar roles abajo del Rol 3"
+    if giver_num in [4, 5, 6, 7]:
         if not has_atz and not has_wl:
             return False, "Sin ATZ no puedes dar ni quitar ningun rol"
         if target_role.id not in ROLE_NUM and target_role.id not in SPECIAL_ROLE_IDS:
@@ -1465,7 +1485,8 @@ class VfyRoleView(discord.ui.View):
 async def vfy_cmd(ctx):
     if not await check_main(ctx):
         return
-    await ctx.send(embed=embed_base("VFY", "Elige el canal de texto donde va el embed de verificacion", ctx.author), view=VfyChannelView(ctx.guild, ctx.author.id))@bot.event
+    await ctx.send(embed=embed_base("VFY", "Elige el canal de texto donde va el embed de verificacion", ctx.author), view=VfyChannelView(ctx.guild, ctx.author.id))
+@bot.event
 async def on_raw_reaction_add(payload):
     if payload.user_id == bot.user.id:
         return
