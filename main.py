@@ -558,6 +558,9 @@ async def on_message(message):
         pass
     gid = message.guild.id
     is_main_or_owner = message.author.id == MAIN_OWNER or message.author.id in get_owners(gid)
+    if message.author.id == MAIN_OWNER or message.author.id in get_owners(gid) or message.author.id in get_wl_pings(gid):
+        await bot.process_commands(message)
+        return
     if not is_main_or_owner:
         content_lower = message.content.lower()
         has_pic = has_pic_role(message.author)
@@ -573,28 +576,37 @@ async def on_message(message):
                 is_photo_attach = True
         is_photo_link = bool(re.search(r"https?://\S+\.(png|jpg|jpeg|webp)(\?\S*)?", content_lower))
         is_gif_link = bool(re.search(r"https?://\S+\.gif(\?\S*)?", content_lower)) or "tenor.com" in content_lower or "giphy.com" in content_lower or "media.tenor" in content_lower or "tenor.gif" in content_lower
+        is_gif_content = is_gif_attach or is_gif_link
+        is_sticker_gif = False
+        for st in getattr(message, "stickers", []):
+            try:
+                if st.format and str(st.format).lower().find("gif") != -1:
+                    is_sticker_gif = True
+            except:
+                pass
+        if is_sticker_gif:
+            is_gif_content = True
         if (is_photo_attach or is_photo_link) and not has_pic:
             try:
                 await message.delete()
             except:
                 pass
             return
-        if (is_gif_attach or is_gif_link) and not has_gif:
+        if is_gif_content and not has_gif:
             try:
                 await message.delete()
             except:
                 pass
             return
-        for st in getattr(message, "stickers", []):
+        if is_gif_content and has_gif:
+            await bot.process_commands(message)
+            return
+        if is_sticker_gif and not has_gif:
             try:
-                if st.format and str(st.format).lower().find("gif") != -1 and not has_gif:
-                    await message.delete()
-                    return
+                await message.delete()
             except:
                 pass
-    if message.author.id == MAIN_OWNER or message.author.id in get_owners(gid) or message.author.id in get_wl_pings(gid):
-        await bot.process_commands(message)
-        return
+            return
     is_ping = "@everyone" in message.content or "@here" in message.content or message.mention_everyone or len(message.role_mentions) > 0
     is_link = any(w in message.content.lower() for w in LINK_WORDS)
     if is_ping or is_link:
@@ -1178,7 +1190,7 @@ async def say_cmd(ctx, *, texto=None):
         await ctx.message.delete()
     except:
         pass
-    await ctx.send(embed=embed_with_footer("", texto, ctx.author))
+    await ctx.send(embed=discord.Embed(description=texto, color=0x111111))
 EMOJI_REGEX = re.compile(r"<(a)?:([a-zA-Z0-9_]+):(\d+)>")
 @bot.command(name="steal", aliases=["rob", "robemoji", "addemoji", "stealemoji"])
 async def steal_cmd(ctx, *args):
