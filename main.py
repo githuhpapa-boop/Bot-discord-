@@ -1,40 +1,163 @@
 import discord
 from discord.ext import commands
+import asyncio
 import json
 import os
-import asyncio
 import re
 import aiohttp
-
-TOKEN = "TU_TOKEN_AQUI"
+from datetime import datetime, timedelta
+from collections import defaultdict
+from pathlib import Path
+TOKEN = os.getenv("DISCORD_BOT_TOKEN", "TU_TOKEN_AQUI")
 PREFIX = ","
-MAIN_OWNER = 0 # TU ID
-
-intents = discord.Intents.all()
-bot = commands.Bot(command_prefix=PREFIX, intents=intents, help_command=None)
-
+MAIN_OWNER = 1310357536087740450
 DATA_FILE = "data.json"
-PERMS_FILE = "perms_backup.json"
+LOG_FILE = "logs.txt"
+PERMS_BACKUP_FILE = "perms_backup.json"
 ROLES_BACKUP_FILE = "roles_backup.json"
 VFY_FILE = "vfy.json"
+pending_leave = set()
+def load_data():
+    try:
+        with open(DATA_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except:
+        return {"guilds": {}}
+def save_data():
+    try:
+        with open(DATA_FILE, "w", encoding="utf-8") as f:
+            json.dump({"guilds": guilds_data}, f, indent=4)
+    except Exception as e:
+        print(f"Error guardando data: {e}")
+def get_guild_data(gid):
+    gid = str(gid)
+    if gid not in guilds_data:
+        guilds_data[gid] = {"whitelist_pings": [], "whitelist_roles": [], "owners": [], "welcome": None, "goodbye": None}
+    return guilds_data[gid]
+def get_wl_pings(gid):
+    return set(get_guild_data(gid).get("whitelist_pings", []))
+def get_wl_roles(gid):
+    return set(get_guild_data(gid).get("whitelist_roles", []))
+def get_owners(gid):
+    return set(get_guild_data(gid).get("owners", []))
+def load_vfy():
+    try:
+        with open(VFY_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except:
+        return {}
+def save_vfy():
+    try:
+        with open(VFY_FILE, "w", encoding="utf-8") as f:
+            json.dump(vfy_data, f, indent=4)
+    except:
+        pass
+vfy_data = load_vfy()
+ROLE_NUM = {}
+SPECIAL_ROLE_IDS = []
+TOP10_IDS = []
+ROLES_1_TO_7 = []
+ROLES_1_TO_2 = []
+ROLES_1_TO_5 = []
+ROLE_1 = ROLE_2 = ROLE_3 = ROLE_4 = ROLE_5 = ROLE_6 = ROLE_7 = 0
+ATZ_ROLE_ID = 0
+PIC_ROLE_ID = 0
+GIF_ROLE_ID = 0
+def get_top10_roles(guild):
+    candidatos = []
+    for r in guild.roles:
+        if r.is_default():
+            continue
+        if r.managed:
+            continue
+        if r in guild.me.roles:
+            continue
+        candidatos.append(r)
+    candidatos.sort(key=lambda x: x.position, reverse=True)
+    return candidatos[:10]
+def get_backup_roles(guild):
+    candidatos = []
+    for r in guild.roles:
+        if r.is_default():
+            continue
+        if r.managed:
+            continue
+        candidatos.append(r)
+    candidatos.sort(key=lambda x: x.position, reverse=True)
+    return candidatos[:10]
+def refresh_role_ids(guild):
+    global ROLE_1, ROLE_2, ROLE_3, ROLE_4, ROLE_5, ROLE_6, ROLE_7
+    global ROLES_1_TO_7, ROLES_1_TO_2, ROLES_1_TO_5, ROLE_NUM, SPECIAL_ROLE_IDS, TOP10_IDS
+    global ATZ_ROLE_ID, PIC_ROLE_ID, GIF_ROLE_ID
+    top10 = get_top10_roles(guild)
+    TOP10_IDS = [r.id for r in top10]
+    ROLE_NUM = {r.id: i+1 for i, r in enumerate(top10[:7])}
+    ATZ_ROLE_ID = top10[7].id if len(top10) > 7 else 0
+    PIC_ROLE_ID = top10[8].id if len(top10) > 8 else 0
+    GIF_ROLE_ID = top10[9].id if len(top10) > 9 else 0
+    SPECIAL_ROLE_IDS = [ATZ_ROLE_ID] if ATZ_ROLE_ID else []
+    roles_1_7 = top10[:7]
+    ROLE_1 = roles_1_7[0].id if len(roles_1_7) > 0 else 0
+    ROLE_2 = roles_1_7[1].id if len(roles_1_7) > 1 else 0
+    ROLE_3 = roles_1_7[2].id if len(roles_1_7) > 2 else 0
+    ROLE_4 = roles_1_7[3].id if len(roles_1_7) > 3 else 0
+    ROLE_5 = roles_1_7[4].id if len(roles_1_7) > 4 else 0
+    ROLE_6 = roles_1_7[5].id if len(roles_1_7) > 5 else 0
+    ROLE_7 = roles_1_7[6].id if len(roles_1_7) > 6 else 0
+    ROLES_1_TO_7 = [r.id for r in roles_1_7]
+    ROLES_1_TO_2 = [r.id for r in roles_1_7[:2]]
+    ROLES_1_TO_5 = [r.id for r in roles_1_7[:5]]
+    return ROLE_NUM
 ANTINUKE_ENABLED = True
-
-EMOJI_LOCK = "🔒"
-EMOJI_UNLOCK = "🔓"
-EMOJI_GHOST = "👻"
-EMOJI_REVEAL = "👁️"
-EMOJI_CLAIM = "👑"
-EMOJI_DISCONNECT = "🔌"
-EMOJI_ACTIVITY = "🎮"
-EMOJI_VIEW = "ℹ️"
-EMOJI_INCREASE = "➕"
-EMOJI_DECREASE = "➖"
-
-data = {"guilds": {}}
-perms_backup = {}
-vfy_data = {}
+ANTINUKE_LIMIT = 3
+ANTINUKE_TIME = 10
+ANTINUKE_BAN_REASON = "Anti-Nuke: Accion masiva detectada"
+intents = discord.Intents.all()
+bot = commands.Bot(command_prefix=PREFIX, intents=intents, help_command=None, case_insensitive=True, strip_after_prefix=True)
+EMOJI_LOCK = "<a:18:1366617205927575694>"
+EMOJI_UNLOCK = "<a:605837pinkflameflicker:1571910199760130089>"
+EMOJI_GHOST = "<a:2214_fire_blue_persec:1571910199676117164>"
+EMOJI_REVEAL = "<a:4743_pink_flame:1571907155026509895>"
+EMOJI_CLAIM = "<a:16:1366617203306266634>"
+EMOJI_DISCONNECT = "<a:7384greenfire:1158081834811400282>"
+EMOJI_ACTIVITY = "<a:17:1571907154158424208>"
+EMOJI_VIEW = "<a:22:1571907152833155082>"
+EMOJI_INCREASE = "<a:6548redflames:1158081828301840494>"
+EMOJI_DECREASE = "<a:19:1366617207421010000>"
+def log_to_file(text):
+    try:
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        with open(LOG_FILE, "a", encoding="utf-8") as f:
+            f.write(f"[{now}] {text}\n")
+    except:
+        pass
+def load_perms_backup():
+    if os.path.exists(PERMS_BACKUP_FILE):
+        try:
+            with open(PERMS_BACKUP_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except:
+            pass
+    return {}
+def save_perms_backup(data):
+    try:
+        with open(PERMS_BACKUP_FILE, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=4)
+    except:
+        pass
+_saved = load_data()
+guilds_data = _saved.get("guilds", {})
 welcome_channel = {}
 goodbye_channel = {}
+for _gid, _d in guilds_data.items():
+    try:
+        _gid_int = int(_gid)
+        if _d.get("welcome"):
+            welcome_channel[_gid_int] = _d["welcome"]
+        if _d.get("goodbye"):
+            goodbye_channel[_gid_int] = _d["goodbye"]
+    except:
+        pass
 welcome_setter = {}
 goodbye_setter = {}
 vm_category = {}
@@ -42,239 +165,364 @@ vm_join_channel = {}
 vm_panel_channel = {}
 vm_temp_channels = {}
 vm_owners = {}
+action_log = defaultdict(list)
+perms_backup = load_perms_backup()
 vfy_sessions = {}
-pending_leave = set()
-ROLE_PIC_ID = 0
-ROLE_GIF_ID = 0
-ROLE_ATZ_ID = 0
-ROLE_IDS = {}
-
-def load_data():
-    global data, perms_backup, vfy_data
-    if os.path.exists(DATA_FILE):
+def embed_base(title, desc="", author=None):
+    return discord.Embed(title=title, description=desc, color=0x111111)
+def embed_with_footer(title, desc="", author=None):
+    e = discord.Embed(title=title, description=desc, color=0x111111)
+    if author is not None:
         try:
-            with open(DATA_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f)
-        except:
-            data = {"guilds": {}}
-    if "guilds" not in data:
-        data["guilds"] = {}
-    if os.path.exists(PERMS_FILE):
-        try:
-            with open(PERMS_FILE, "r", encoding="utf-8") as f:
-                perms_backup = json.load(f)
+            if author.display_avatar:
+                e.set_footer(text=f"requested • @{author.name}", icon_url=author.display_avatar.url)
+            else:
+                e.set_footer(text=f"requested • @{author.name}")
         except:
             pass
-    if os.path.exists(VFY_FILE):
+    return e
+def embed_action(title, desc, target):
+    e = discord.Embed(title=title, description="", color=0x111111)
+    if target is not None:
         try:
-            with open(VFY_FILE, "r", encoding="utf-8") as f:
-                vfy_data = json.load(f)
+            tag = target.name
+            if target.display_avatar:
+                e.set_footer(text=f"@{tag} {desc}", icon_url=target.display_avatar.url)
+            else:
+                e.set_footer(text=f"@{tag} {desc}")
         except:
             pass
-    for gid, gd in data.get("guilds", {}).items():
-        try:
-            gid_int = int(gid)
-            if gd.get("welcome"):
-                welcome_channel[gid_int] = gd["welcome"]
-            if gd.get("goodbye"):
-                goodbye_channel[gid_int] = gd["goodbye"]
-        except:
-            pass
-
-def save_data():
-    with open(DATA_FILE, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=4)
-
-def save_perms_backup(d):
-    with open(PERMS_FILE, "w", encoding="utf-8") as f:
-        json.dump(d, f, indent=4)
-
-def save_vfy():
-    with open(VFY_FILE, "w", encoding="utf-8") as f:
-        json.dump(vfy_data, f, indent=4)
-
-def log_to_file(msg):
+    return e
+def embed_target(title, desc, user):
+    return embed_action(title, desc, user)
+def embed_r(title, desc, user):
+    return embed_action(title, desc, user)
+def with_target(text, user):
+    return text
+def embed_success(title, desc="", author=None):
+    return embed_base(title, desc, author)
+def embed_error(desc, author=None):
+    return embed_base("Error", desc, author)
+def usage_embed(usage, author=None):
+    return embed_with_footer("Uso", f"`{usage}`", author)
+def no_perm_embed(author=None):
+    return embed_base("Error", "Sin permiso", author)
+def is_owner(ctx_or_user):
+    if hasattr(ctx_or_user, "author"):
+        uid = ctx_or_user.author.id
+        gid = ctx_or_user.guild.id if ctx_or_user.guild else None
+    else:
+        uid = ctx_or_user.id
+        gid = None
+    if uid == MAIN_OWNER:
+        return True
+    if gid is not None:
+        return uid in get_owners(gid)
+    return False
+def is_main(ctx_or_user):
+    if hasattr(ctx_or_user, "author"):
+        uid = ctx_or_user.author.id
+        gid = ctx_or_user.guild.id if ctx_or_user.guild else None
+    else:
+        uid = ctx_or_user.id
+        gid = getattr(ctx_or_user, "guild_id", None)
+    if uid == MAIN_OWNER:
+        return True
+    if gid is not None and uid in get_owners(gid):
+        return True
+    return False
+def has_roles(ctx, roles):
+    if is_owner(ctx):
+        return True
+    return any(r.id in roles for r in ctx.author.roles)
+async def check_roles(ctx, roles):
+    if not has_roles(ctx, roles):
+        await ctx.send(embed=no_perm_embed(ctx.author))
+        return False
+    return True
+async def check_owner(ctx):
+    if not is_owner(ctx):
+        await ctx.send(embed=no_perm_embed(ctx.author))
+        return False
+    return True
+async def check_main(ctx):
+    if not is_main(ctx):
+        await ctx.send(embed=no_perm_embed(ctx.author))
+        return False
+    return True
+def parse_time(tiempo: str):
+    tiempo = tiempo.lower().strip()
+    if not tiempo:
+        return 600
+    num_str = "".join(filter(str.isdigit, tiempo))
+    unit_str = "".join(filter(str.isalpha, tiempo))
     try:
-        with open("bot.log", "a", encoding="utf-8") as f:
-            f.write(msg + "\n")
+        num = int(num_str) if num_str else 10
+    except:
+        num = 10
+    mult = {"s": 1, "sec": 1, "seg": 1, "m": 60, "min": 60, "mins": 60, "h": 3600, "hora": 3600, "horas": 3600, "d": 86400, "dia": 86400, "dias": 86400}.get(unit_str, 60)
+    return num * mult
+def format_time(seconds):
+    if seconds < 60:
+        return f"{seconds}s"
+    if seconds < 3600:
+        return f"{seconds // 60}m"
+    if seconds < 86400:
+        return f"{seconds // 3600}h"
+    return f"{seconds // 86400}d"
+def get_highest_role_num(member):
+    nums = [ROLE_NUM[r.id] for r in member.roles if r.id in ROLE_NUM]
+    return min(nums) if nums else None
+def has_atz_role(member):
+    for r in member.roles:
+        if r.name.lower() == "atz":
+            return True
+        if ATZ_ROLE_ID and r.id == ATZ_ROLE_ID:
+            return True
+    return False
+def has_pic_role(member, guild=None):
+    for r in member.roles:
+        if r.name.lower() == "pic":
+            return True
+        if PIC_ROLE_ID and r.id == PIC_ROLE_ID:
+            return True
+    return False
+def has_gif_role(member, guild=None):
+    for r in member.roles:
+        if r.name.lower() == "gif":
+            return True
+        if GIF_ROLE_ID and r.id == GIF_ROLE_ID:
+            return True
+    return False
+def can_manage_role(giver, target_role, gid=None):
+    _gid = gid or (giver.guild.id if hasattr(giver, "guild") and giver.guild else None)
+    if giver.id == MAIN_OWNER:
+        return True, ""
+    if _gid is not None and giver.id in get_owners(_gid):
+        return True, ""
+    if target_role.id in ROLE_NUM and ROLE_NUM.get(target_role.id) == 1:
+        return False, "Rol 1 solo lo da el MAIN"
+    has_wl = _gid is not None and giver.id in get_wl_roles(_gid)
+    has_atz = has_atz_role(giver)
+    giver_num = get_highest_role_num(giver)
+    if giver_num in [1, 2]:
+        if not has_wl:
+            return False, "Rol 1/2 sin whitelist no puede dar ni quitar ningun rol"
+        return True, ""
+    if giver_num in [3, 4, 5, 6, 7]:
+        if not has_atz and not has_wl:
+            return False, "Sin ATZ no puedes dar ni quitar ningun rol"
+        if target_role.id not in ROLE_NUM and target_role.id not in SPECIAL_ROLE_IDS:
+            return True, ""
+        if target_role.id in SPECIAL_ROLE_IDS:
+            return False, "ATZ solo lo da Rol 1 y 2 con whitelist"
+        target_num = ROLE_NUM.get(target_role.id)
+        if target_num is None:
+            return False, "Solo roles 1 al 7"
+        if target_num == giver_num + 1:
+            return True, ""
+        return False, f"Con Rol {giver_num} + ATZ solo puedes dar / quitar Rol {giver_num+1}"
+    if target_role.id not in ROLE_NUM and target_role.id not in SPECIAL_ROLE_IDS:
+        return True, ""
+    if giver_num is None:
+        return False, "Sin rol 1-7"
+    return False, "Sin permiso para dar ese rol"
+def can_give_role(giver, target_role, gid=None):
+    return can_manage_role(giver, target_role, gid)
+_member_locks = {}
+async def antinuke_check(guild, user, action_name):
+    if not ANTINUKE_ENABLED:
+        return False
+    if user is None or user.bot:
+        return False
+    if user.id == MAIN_OWNER:
+        return False
+    if user.id in get_owners(guild.id):
+        return False
+    if user.id in get_wl_roles(guild.id):
+        return False
+    try:
+        m = guild.get_member(user.id)
+        if m and has_atz_role(m) and get_highest_role_num(m) not in [1, 2]:
+            return False
     except:
         pass
-
-load_data()
-
-def get_guild_data(gid):
-    gid = str(gid)
-    if gid not in data["guilds"]:
-        data["guilds"][gid] = {"owners": [], "whitelist_pings": [], "whitelist_roles": [], "welcome": None, "goodbye": None}
-    return data["guilds"][gid]
-
-def get_owners(gid):
-    return get_guild_data(gid).get("owners", [])
-
-def get_wl_pings(gid):
-    return get_guild_data(gid).get("whitelist_pings", [])
-
-def get_wl_roles(gid):
-    return get_guild_data(gid).get("whitelist_roles", [])
-
-def is_main(ctx):
-    return ctx.author.id == MAIN_OWNER
-
-def get_top10_roles(guild):
-    roles = [r for r in guild.roles if not r.is_default() and not r.managed]
-    roles.sort(key=lambda x: x.position, reverse=True)
-    return roles[:10]
-
-def get_backup_roles(guild):
-    return get_top10_roles(guild)
-
-def refresh_role_ids(guild):
-    global ROLE_PIC_ID, ROLE_GIF_ID, ROLE_ATZ_ID, ROLE_IDS
-    ROLE_IDS = {}
-    for r in guild.roles:
-        ln = r.name.lower()
-        ROLE_IDS[ln] = r.id
-        if ln == "pic":
-            ROLE_PIC_ID = r.id
-        if ln == "gif":
-            ROLE_GIF_ID = r.id
-        if ln == "atz":
-            ROLE_ATZ_ID = r.id
-
-def has_pic_role(member):
-    return any(r.id == ROLE_PIC_ID for r in member.roles) if ROLE_PIC_ID else any(r.name.lower() == "pic" for r in member.roles)
-
-def has_gif_role(member):
-    return any(r.id == ROLE_GIF_ID for r in member.roles) if ROLE_GIF_ID else any(r.name.lower() == "gif" for r in member.roles)
-
-def has_atz_role(member):
-    return any(r.id == ROLE_ATZ_ID for r in member.roles) if ROLE_ATZ_ID else any(r.name.lower() == "atz" for r in member.roles)
-
-ROLES_1_TO_7 = ["1", "2", "3", "4", "5", "6", "7"]
-ROLES_1_TO_2 = ["1", "2"]
-ROLES_1_TO_5 = ["1", "2", "3", "4", "5"]
-
-def embed_base(title, desc, author):
-    e = discord.Embed(title=title, description=desc, color=0x111111)
-    if author:
-        e.set_footer(text=f"requested • @{author.name}", icon_url=author.display_avatar.url if author.display_avatar else None)
-    return e
-
-def embed_with_footer(title, desc, author):
-    return embed_base(title, desc, author)
-
-def embed_success(title, desc, author):
-    return embed_base(title, desc, author)
-
-def embed_error(msg, author):
-    return embed_base("Error", msg, author)
-
-def embed_action(title, desc, member):
-    e = discord.Embed(title=title, description=desc, color=0x111111)
-    if member:
-        e.set_footer(text=f"requested • @{member.name}", icon_url=member.display_avatar.url if member.display_avatar else None)
-    return e
-
-def usage_embed(usage, author):
-    return embed_base("Uso", f"`{usage}`", author)
-
-def no_perm_embed(author):
-    return embed_base("Sin permisos", "No tienes permiso para usar esto.", author)
-
-async def check_main(ctx):
-    if ctx.author.id != MAIN_OWNER:
-        await ctx.send(embed=no_perm_embed(ctx.author))
-        return False
-    return True
-
-async def check_owner(ctx):
-    if ctx.author.id != MAIN_OWNER and ctx.author.id not in get_owners(ctx.guild.id):
-        await ctx.send(embed=no_perm_embed(ctx.author))
-        return False
-    return True
-
-async def check_roles(ctx, allowed):
-    if ctx.author.id == MAIN_OWNER or ctx.author.id in get_owners(ctx.guild.id):
+    now = datetime.now()
+    key = (guild.id, user.id, action_name)
+    action_log[key] = [t for t in action_log[key] if (now - t).total_seconds() < ANTINUKE_TIME]
+    action_log[key].append(now)
+    if len(action_log[key]) >= ANTINUKE_LIMIT:
+        try:
+            await guild.ban(user, reason=ANTINUKE_BAN_REASON)
+            log_to_file(f"ANTINUKE: Baneado {user} ({user.id}) en {guild.name} por {action_name}")
+        except Exception as e:
+            print(f"[ANTI-NUKE] No se pudo banear {user}: {e}")
+        action_log[key] = []
         return True
-    for r in ctx.author.roles:
-        if r.name in allowed or r.name.lower() in [a.lower() for a in allowed]:
-            return True
-        if r.name.split()[0] in allowed:
-            return True
-    await ctx.send(embed=no_perm_embed(ctx.author))
     return False
-
-# ARREGLO 1 POR 1: compara por posicion, no por nombre
-def can_manage_role(author, role, gid):
-    if author.id == MAIN_OWNER or author.id in get_owners(gid):
-        return True, ""
-    author_top = max([r.position for r in author.roles if not r.is_default()], default=0)
-    if role.position >= author_top:
-        return False, "No puedes dar/quitar un rol igual o mas alto que el tuyo"
-    return True, ""
-
 async def get_audit_user(guild, action):
     try:
-        async for entry in guild.audit_logs(limit=5, action=action):
-            return entry.user
+        async for entry in guild.audit_logs(limit=1, action=action):
+            diff = (datetime.now(entry.created_at.tzinfo) - entry.created_at).total_seconds()
+            if diff < 5:
+                return entry.user
     except:
         pass
     return None
-
-async def antinuke_check(guild, user, accion):
-    if not ANTINUKE_ENABLED:
-        return
-    if user is None or user.id == bot.user.id:
-        return
-    if user.id == MAIN_OWNER or user.id in get_owners(guild.id):
-        return
+async def is_authorized_for_edit(guild, user):
+    if user is None:
+        return True
+    if user.id == MAIN_OWNER:
+        return True
+    if bot.user and user.id == bot.user.id:
+        return True
+    try:
+        if user.id in get_owners(guild.id):
+            return True
+    except:
+        pass
+    return False
 @bot.event
-async def on_member_update(before, after):
-    if before.roles == after.roles:
+async def on_guild_channel_delete(channel):
+    user = await get_audit_user(channel.guild, discord.AuditLogAction.channel_delete)
+    if user:
+        await antinuke_check(channel.guild, user, "channel_delete")
+@bot.event
+async def on_guild_channel_create(channel):
+    user = await get_audit_user(channel.guild, discord.AuditLogAction.channel_create)
+    if user:
+        await antinuke_check(channel.guild, user, "channel_create")
+@bot.event
+async def on_guild_channel_update(before, after):
+    user = await get_audit_user(after.guild, discord.AuditLogAction.channel_update)
+    if user:
+        await antinuke_check(after.guild, user, "channel_update")
+    try:
+        if before.name == after.name:
+            return
+        if await is_authorized_for_edit(after.guild, user):
+            return
+        await after.edit(name=before.name, reason="Revert: solo MAIN puede cambiar")
+    except:
+        pass
+@bot.event
+async def on_guild_update(before, after):
+    if before.name == after.name and before.description == after.description and before.icon == after.icon and before.banner == after.banner:
         return
-    added = [r for r in after.roles if r not in before.roles]
-    if not added:
+    user = await get_audit_user(after, discord.AuditLogAction.guild_update)
+    if await is_authorized_for_edit(after, user):
         return
     try:
-        async for entry in after.guild.audit_logs(limit=3, action=discord.AuditLogAction.member_role_update):
-            if entry.target.id != after.id:
-                continue
-            giver = entry.user
-            if giver is None or giver.id == bot.user.id:
-                return
-            if giver.id == MAIN_OWNER or giver.id in get_owners(after.guild.id):
-                return
-            try:
-                giver_member = await after.guild.fetch_member(giver.id)
-            except:
-                giver_member = giver
-            giver_top = 0
-            if hasattr(giver_member, "roles"):
-                giver_top = max([r.position for r in giver_member.roles if not r.is_default()], default=0)
-            has_atz = any(r.name.lower() == "atz" for r in giver_member.roles)
-            to_remove = []
-            for rol in added:
-                if rol.position >= giver_top:
-                    if rol not in to_remove:
-                        to_remove.append(rol)
-                if rol.name.lower() in ["atz", "pic", "gif"] and not has_atz:
-                    if rol not in to_remove:
-                        to_remove.append(rol)
-            if not to_remove:
-                return
-            # ARREGLO: quita 1 POR 1, 2 SEGUNDOS POR ROL, con fetch fresco
-            for rol in to_remove:
-                try:
-                    fresh = await after.guild.fetch_member(after.id)
-                    if rol in fresh.roles:
-                        await fresh.remove_roles(rol, reason=f"Rol dado a mano sin permiso por {giver}")
-                except Exception as e:
-                    print(f"No pude quitar {rol.name}: {e}")
-                await asyncio.sleep(2)
-            return
+        await after.edit(name=before.name, description=before.description, reason="Revert: solo MAIN puede cambiar")
     except Exception as e:
-        print(f"Error on_member_update: {e}")
-
+        print(f"No pude regresar guild_update: {e}")
+@bot.event
+async def on_member_ban(guild, user):
+    audit_user = await get_audit_user(guild, discord.AuditLogAction.ban)
+    if audit_user:
+        await antinuke_check(guild, audit_user, "ban")
+@bot.event
+async def on_guild_role_create(role):
+    user = await get_audit_user(role.guild, discord.AuditLogAction.role_create)
+    if user:
+        await antinuke_check(role.guild, user, "role_create")
+@bot.event
+async def on_guild_role_delete(role):
+    user = await get_audit_user(role.guild, discord.AuditLogAction.role_delete)
+    if user:
+        await antinuke_check(role.guild, user, "role_delete")
+@bot.event
+async def on_guild_role_update(before, after):
+    user = await get_audit_user(after.guild, discord.AuditLogAction.role_update)
+    if user:
+        await antinuke_check(after.guild, user, "role_update")
+    try:
+        if before.name == after.name and before.color == after.color and before.permissions == after.permissions and before.hoist == after.hoist and before.mentionable == after.mentionable:
+            return
+        if await is_authorized_for_edit(after.guild, user):
+            return
+        await after.edit(name=before.name, colour=before.color, permissions=before.permissions, hoist=before.hoist, mentionable=before.mentionable, reason="Revert: solo MAIN puede cambiar")
+    except Exception as e:
+        print(f"No pude regresar role_update: {e}")
+@bot.event
+async def on_member_update(before, after):
+    if after.bot:
+        return
+    lock = _member_locks.get(after.id)
+    if lock is None:
+        lock = asyncio.Lock()
+        _member_locks[after.id] = lock
+    async with lock:
+        try:
+            refresh_role_ids(after.guild)
+        except:
+            pass
+        added = [r for r in after.roles if r not in before.roles]
+        removed = [r for r in before.roles if r not in after.roles]
+        added_protegidos = [r for r in added if not r.is_default()]
+        removed_protegidos = [r for r in removed if not r.is_default()]
+        if not added_protegidos and not removed_protegidos:
+            return
+        await asyncio.sleep(1.5)
+        try:
+            fresh = after.guild.get_member(after.id) or await after.guild.fetch_member(after.id)
+            if fresh:
+                after = fresh
+        except:
+            pass
+        giver = None
+        try:
+            async for entry in after.guild.audit_logs(limit=10, action=discord.AuditLogAction.member_role_update):
+                if (datetime.now(entry.created_at.tzinfo) - entry.created_at).total_seconds() > 10:
+                    continue
+                if entry.target.id != after.id:
+                    continue
+                giver = entry.user
+                break
+        except:
+            pass
+        if giver is None:
+            return
+        if giver.id == bot.user.id or giver.id == MAIN_OWNER:
+            return
+        if giver.id in get_owners(after.guild.id):
+            for role_added in added_protegidos:
+                if role_added.id in ROLE_NUM and ROLE_NUM.get(role_added.id) == 1:
+                    try:
+                        await after.remove_roles(role_added, reason="Manual owner: Rol 1 bloqueado")
+                    except:
+                        pass
+            for role_removed in removed_protegidos:
+                if role_removed.id in ROLE_NUM and ROLE_NUM.get(role_removed.id) == 1:
+                    try:
+                        await after.add_roles(role_removed, reason="Manual owner quitar: Rol 1 bloqueado")
+                    except:
+                        pass
+            return
+        try:
+            giver_member = after.guild.get_member(giver.id) or await after.guild.fetch_member(giver.id)
+        except:
+            return
+        if giver_member is None:
+            return
+        for role_added in added_protegidos:
+            ok, razon = can_manage_role(giver_member, role_added, after.guild.id)
+            if not ok:
+                try:
+                    if role_added in after.roles:
+                        await after.remove_roles(role_added, reason=f"Manual bloqueado: {razon}")
+                except:
+                    pass
+                await asyncio.sleep(2)
+        for role_removed in removed_protegidos:
+            ok, razon = can_manage_role(giver_member, role_removed, after.guild.id)
+            if not ok:
+                try:
+                    if role_removed not in after.roles:
+                        await after.add_roles(role_removed, reason=f"Manual quitar bloqueado: {razon}")
+                except:
+                    pass
+                await asyncio.sleep(2)
 LINK_WORDS = ["http://", "https://", "www.", "discord.gg", "discord.com/invite", ".com", ".gg"]
 @bot.event
 async def on_message(message):
@@ -338,7 +586,6 @@ async def on_message(message):
             return
         return
     await bot.process_commands(message)
-
 def find_role(guild, query):
     if not query:
         return None
@@ -364,7 +611,6 @@ def find_role(guild, query):
         if query.lower() in role.name.lower():
             return role
     return None
-
 def find_member(guild, query):
     if not query:
         return None
@@ -403,7 +649,6 @@ async def guardar_roles_cmd(ctx):
         json.dump(roles_guardados, f, indent=4, ensure_ascii=False)
     lista = "\n".join([f"{i+1}. {r['nombre']}" for i, r in enumerate(roles_guardados)])
     await ctx.send(embed=embed_success("Guardados", f"`{len(roles_guardados)}` roles por jerarquia:\n{lista}\n\nYa puedes poner `,CNF` en el otro server", ctx.author))
-
 @bot.command(name="CNF")
 async def cnf_cmd(ctx):
     if not await check_main(ctx):
@@ -428,10 +673,40 @@ async def cnf_cmd(ctx):
             nuevo = await guild.create_role(name=datos["nombre"], colour=discord.Colour(datos["color"]), permissions=discord.Permissions(datos["permisos"]), hoist=datos["mostrar_separado"], mentionable=datos["mencionable"], reason=f"Creado con ,CNF por {ctx.author}")
             creados.append(datos["nombre"])
             creados_objs[datos["nombre"]] = nuevo
-            await asyncio.sleep(0.7)
+            await asyncio.sleep(2)
         except Exception as e:
             await ctx.send(embed=embed_error(f"No pude crear {datos['nombre']}: {e}", ctx.author))
-
+    try:
+        guild = await bot.fetch_guild(guild.id)
+        bot_member = guild.get_member(bot.user.id) or await guild.fetch_member(bot.user.id)
+        bot_top_pos = bot_member.top_role.position if bot_member else 99
+        posiciones = {}
+        for idx, datos in enumerate(roles_guardados):
+            rol = creados_objs.get(datos["nombre"])
+            if rol:
+                posiciones[rol] = bot_top_pos - 1 - idx
+        if posiciones:
+            await guild.edit_role_positions(positions=posiciones, reason="CNF ordenar roles 1 arriba gif abajo")
+            await asyncio.sleep(1)
+            guild = await bot.fetch_guild(guild.id)
+            bot_member = guild.get_member(bot.user.id) or await guild.fetch_member(bot.user.id)
+            bot_top_pos = bot_member.top_role.position if bot_member else 99
+            posiciones2 = {}
+            for idx, datos in enumerate(roles_guardados):
+                rol = guild.get_role(creados_objs[datos["nombre"]].id) if datos["nombre"] in creados_objs else None
+                if rol:
+                    posiciones2[rol] = bot_top_pos - 1 - idx
+            if posiciones2:
+                await guild.edit_role_positions(positions=posiciones2, reason="CNF segunda pasada ordenar")
+    except Exception as e:
+        print(f"Error ordenando roles CNF: {e}")
+    refresh_role_ids(guild)
+    msg = ""
+    if creados:
+        msg += f"**Creados:**\n" + "\n".join([f"- {n}" for n in creados]) + "\n\n"
+    if ya_existian:
+        msg += f"**Ya existian (se reordenaron):**\n" + "\n".join([f"- {n}" for n in ya_existian])
+    await ctx.send(embed=embed_success(f"CNF Listo en {guild.name}", msg or "Sin cambios", ctx.author))
 @bot.command(name="r")
 async def r_cmd(ctx, action=None, user_arg=None, *, role_name=None):
     if not await check_roles(ctx, ROLES_1_TO_7):
@@ -445,11 +720,7 @@ async def r_cmd(ctx, action=None, user_arg=None, *, role_name=None):
         if user_arg and "<@" in user_arg:
             m = re.search(r"\d+", user_arg)
             if m:
-                try:
-                    # FETCH FRESCO para que no se buguee con cache viejo
-                    target = await ctx.guild.fetch_member(int(m.group(0)))
-                except:
-                    target = ctx.guild.get_member(int(m.group(0)))
+                target = ctx.guild.get_member(int(m.group(0)))
         if target is None:
             await ctx.send(embed=usage_embed(",r add (mencion) nombre rol", ctx.author))
             return
@@ -460,42 +731,30 @@ async def r_cmd(ctx, action=None, user_arg=None, *, role_name=None):
         if not role:
             await ctx.send(embed=embed_error("Rol no encontrado", ctx.author))
             return
-        try:
-            author_fresh = await ctx.guild.fetch_member(ctx.author.id)
-        except:
-            author_fresh = ctx.author
-        # refrescar target otra vez antes de checar si ya lo tiene
-        try:
-            target = await ctx.guild.fetch_member(target.id)
-        except:
-            pass
         if action == "add":
             if role in target.roles:
                 await ctx.send(embed=embed_error("Ya tiene el rol", ctx.author))
                 return
-            ok, razon = can_manage_role(author_fresh, role, ctx.guild.id)
+            ok, razon = can_manage_role(ctx.author, role, ctx.guild.id)
             if not ok:
                 await ctx.send(embed=embed_base("Bloqueado", razon, ctx.author))
                 return
             await target.add_roles(role, reason=f"Rol agregado por {ctx.author}")
-            await asyncio.sleep(2)
             await ctx.send(embed=embed_action("Rol agregado", f"added {role.name}", target))
         else:
             if role not in target.roles:
                 await ctx.send(embed=embed_error("No tiene el rol", ctx.author))
                 return
-            ok, razon = can_manage_role(author_fresh, role, ctx.guild.id)
+            ok, razon = can_manage_role(ctx.author, role, ctx.guild.id)
             if not ok:
                 await ctx.send(embed=embed_base("Bloqueado", razon, ctx.author))
                 return
             await target.remove_roles(role, reason=f"Rol quitado por {ctx.author}")
-            await asyncio.sleep(2)
             await ctx.send(embed=embed_action("Rol quitado", f"removed {role.name}", target))
     except discord.Forbidden:
         await ctx.send(embed=embed_error("Sin permisos - El rol del bot tiene que estar ARRIBA del Rol 1 y 2", ctx.author))
     except Exception as e:
         await ctx.send(embed=embed_error("Error", ctx.author))
-
 class RolesView(discord.ui.View):
     def __init__(self, author, pages):
         super().__init__(timeout=120)
@@ -548,7 +807,6 @@ async def roles_cmd(ctx, member: discord.Member = None):
     pages = [lines[i:i+per_page] for i in range(0, len(lines), per_page)]
     view = RolesView(ctx.author, pages)
     await ctx.send(embed=view.make_embed(), view=view)
-
 @bot.command(name="roleinfo")
 async def roleinfo_cmd(ctx, *, role_name=None):
     if not await check_roles(ctx, ROLES_1_TO_7):
@@ -566,7 +824,6 @@ async def roleinfo_cmd(ctx, *, role_name=None):
     e.add_field(name="Color", value=f"`{str(role.color)}`", inline=True)
     e.add_field(name="Creado", value=f"<t:{int(role.created_at.timestamp())}:F>", inline=False)
     await ctx.send(embed=e)
-
 @bot.command(name="own")
 async def own_cmd(ctx, action=None, member: discord.Member = None):
     if not is_main(ctx):
@@ -600,7 +857,6 @@ async def own_cmd(ctx, action=None, member: discord.Member = None):
             await ctx.send(embed=embed_action("Owner quitado", "owner removed", member))
         return
     await ctx.send(embed=usage_embed(",own add (mencion) | ,own remove (mencion) | ,own list | ,own clear", ctx.author))
-
 @bot.command(name="perms")
 async def perms_cmd(ctx, action=None):
     if not await check_main(ctx):
@@ -630,7 +886,7 @@ async def perms_cmd(ctx, action=None):
             try:
                 await role.edit(permissions=discord.Permissions(0), reason=f"Perms off por {ctx.author}")
                 count += 1
-                await asyncio.sleep(0.5)
+                await asyncio.sleep(2)
             except:
                 pass
         await ctx.send(embed=embed_success("Permisos apagados", f"`{count}` roles", ctx.author))
@@ -648,7 +904,7 @@ async def perms_cmd(ctx, action=None):
             try:
                 await role.edit(permissions=discord.Permissions(int(val)), reason=f"Perms on por {ctx.author}")
                 count += 1
-                await asyncio.sleep(0.5)
+                await asyncio.sleep(2)
             except:
                 pass
         await ctx.send(embed=embed_success("Permisos restaurados", f"`{count}` roles", ctx.author))
@@ -702,7 +958,6 @@ async def wl_cmd(ctx):
         gd[key].remove(target.id)
         save_data()
         await ctx.send(embed=embed_action("Whitelist quitado", f"whitelist {nombre} removed", target))
-
 @bot.command(name="massban")
 async def massban_cmd(ctx, *members: discord.Member):
     if not await check_main(ctx):
@@ -718,11 +973,9 @@ async def massban_cmd(ctx, *members: discord.Member):
             await m.ban(reason=f"Massban por {ctx.author}")
             count += 1
             await ctx.send(embed=embed_action("Baneado", "banned", m))
-            await asyncio.sleep(2)
         except:
             pass
     await ctx.send(embed=embed_success("Massban", f"`{count}` baneados", ctx.author))
-
 @bot.command(name="unban")
 async def unban_cmd(ctx, user_id: int = None):
     if not await check_owner(ctx):
@@ -738,7 +991,6 @@ async def unban_cmd(ctx, user_id: int = None):
         await ctx.send(embed=embed_error("No esta baneado", ctx.author))
     except Exception as e:
         await ctx.send(embed=embed_error(f"Error", ctx.author))
-
 @bot.command(name="unbanmass")
 async def unbanmass_cmd(ctx, *, ids_text=None):
     if not await check_main(ctx):
@@ -753,11 +1005,9 @@ async def unbanmass_cmd(ctx, *, ids_text=None):
             user = await bot.fetch_user(uid)
             await ctx.guild.unban(user, reason=f"Unbanmass por {ctx.author}")
             count += 1
-            await asyncio.sleep(2)
         except:
             pass
     await ctx.send(embed=embed_success("Desbaneados", f"`{count}`", ctx.author))
-
 @bot.command(name="banlist")
 async def banlist_cmd(ctx):
     if not await check_owner(ctx):
@@ -775,7 +1025,6 @@ async def banlist_cmd(ctx):
         await ctx.send(embed=embed_base(f"Banlist [{len(bans)}]", desc, ctx.author))
     except Exception as e:
         await ctx.send(embed=embed_error(f"Error", ctx.author))
-
 @bot.command(name="ban")
 async def ban_cmd(ctx, member: discord.Member = None, *, reason="Sin razon"):
     if not await check_roles(ctx, ROLES_1_TO_2):
@@ -791,7 +1040,6 @@ async def ban_cmd(ctx, member: discord.Member = None, *, reason="Sin razon"):
         await ctx.send(embed=embed_action("Baneado", "banned", member))
     except Exception as e:
         await ctx.send(embed=embed_error(f"Error", ctx.author))
-
 @bot.command(name="kick")
 async def kick_cmd(ctx, member: discord.Member = None, *, reason="Sin razon"):
     if not await check_roles(ctx, ROLES_1_TO_2):
@@ -807,7 +1055,6 @@ async def kick_cmd(ctx, member: discord.Member = None, *, reason="Sin razon"):
         await ctx.send(embed=embed_action("Expulsado", "kicked", member))
     except Exception as e:
         await ctx.send(embed=embed_error(f"Error", ctx.author))
-
 @bot.command(name="nick")
 async def nick_cmd(ctx, member: discord.Member = None, *, new_nick=None):
     if not await check_roles(ctx, ROLES_1_TO_2):
@@ -820,7 +1067,6 @@ async def nick_cmd(ctx, member: discord.Member = None, *, new_nick=None):
         await ctx.send(embed=embed_action("Apodo cambiado", f"nick -> {new_nick}", member))
     except Exception as e:
         await ctx.send(embed=embed_error(f"Error", ctx.author))
-
 @bot.command(name="lock")
 async def lock_cmd(ctx):
     if not await check_roles(ctx, ROLES_1_TO_2):
@@ -830,7 +1076,6 @@ async def lock_cmd(ctx):
         await ctx.send(embed=embed_success("Canal bloqueado", "", ctx.author))
     except Exception as e:
         await ctx.send(embed=embed_error(f"Error", ctx.author))
-
 @bot.command(name="unlock")
 async def unlock_cmd(ctx):
     if not await check_roles(ctx, ROLES_1_TO_2):
@@ -840,7 +1085,6 @@ async def unlock_cmd(ctx):
         await ctx.send(embed=embed_success("Canal desbloqueado", "", ctx.author))
     except Exception as e:
         await ctx.send(embed=embed_error(f"Error", ctx.author))
-
 @bot.command(name="clear")
 async def clear_cmd(ctx, cantidad: int = None):
     if not await check_roles(ctx, ROLES_1_TO_5):
@@ -878,7 +1122,6 @@ async def userinfo_cmd(ctx, member: discord.Member = None):
     e.add_field(name="Servidor", value=f"**Se unio:** {joined}\n**Estado:** {str(m.status).capitalize()}\n**Boost:** {'Si' if m.premium_since else 'No'}", inline=False)
     e.add_field(name=f"Roles [{len(m.roles)-1}]", value=roles_str, inline=False)
     await ctx.send(embed=e)
-
 @bot.command(name="serverinfo")
 async def serverinfo_cmd(ctx):
     if not await check_roles(ctx, ROLES_1_TO_7):
@@ -895,7 +1138,6 @@ async def serverinfo_cmd(ctx):
     e.add_field(name="Canales", value=f"**Total:** {len(g.channels)}\n**Texto:** {len(g.text_channels)}\n**Voz:** {len(g.voice_channels)}", inline=True)
     e.add_field(name="Roles / Emojis", value=f"**Roles:** {len(g.roles)}\n**Emojis:** {len(g.emojis)}\n**Stickers:** {len(g.stickers)}", inline=True)
     await ctx.send(embed=e)
-
 @bot.command(name="avatar")
 async def avatar_cmd(ctx, member: discord.Member = None):
     if not await check_roles(ctx, ROLES_1_TO_7):
@@ -905,7 +1147,6 @@ async def avatar_cmd(ctx, member: discord.Member = None):
     if m.display_avatar:
         e.set_image(url=m.display_avatar.url)
     await ctx.send(embed=e)
-
 @bot.command(name="say")
 async def say_cmd(ctx, *, texto=None):
     if not await check_roles(ctx, ROLES_1_TO_2):
@@ -918,7 +1159,6 @@ async def say_cmd(ctx, *, texto=None):
     except:
         pass
     await ctx.send(embed=embed_with_footer("", texto, ctx.author))
-
 EMOJI_REGEX = re.compile(r"<(a)?:([a-zA-Z0-9_]+):(\d+)>")
 @bot.command(name="steal", aliases=["rob", "robemoji", "addemoji", "stealemoji"])
 async def steal_cmd(ctx, *args):
@@ -975,7 +1215,7 @@ async def steal_cmd(ctx, *args):
                 counter += 1
             used_names.add(clean)
             prepared.append((clean, img_bytes, emoji_name))
-        robados = []
+            robados = []
         for clean, img_bytes, orig_name in prepared:
             try:
                 new_emoji = await ctx.guild.create_custom_emoji(name=clean, image=img_bytes, reason=f"Steal por {ctx.author}")
@@ -1039,7 +1279,6 @@ async def steal_cmd(ctx, *args):
             await ctx.send(" ".join(robados))
         return
     await ctx.send(embed=usage_embed(",steal <:emoji:> <:emoji:> <:emoji:> | ,steal (link) (nombre)", ctx.author))
-
 @bot.command(name="eid", aliases=["emojiid", "idemoji", "emoji_id", "getid"])
 async def eid_cmd(ctx, emoji_input: str = None):
     if not await check_roles(ctx, ROLES_1_TO_7):
@@ -1076,7 +1315,6 @@ async def eid_cmd(ctx, emoji_input: str = None):
         await ctx.send(f"`{codigo}`")
         return
     await ctx.send(embed=embed_error("No encontre ese emoji", ctx.author))
-
 @bot.command(name="emojis", aliases=["listemojis"])
 async def emojis_cmd(ctx):
     if not await check_roles(ctx, ROLES_1_TO_7):
@@ -1115,7 +1353,6 @@ class ChannelSelect(discord.ui.Select):
             goodbye_setter[interaction.guild_id] = interaction.user.id
             save_data()
             await interaction.response.send_message(embed=embed_success("Despedidas", f"<#{cid}>", interaction.user), ephemeral=True)
-
 class ChannelView(discord.ui.View):
     def __init__(self, guild, tipo, setter_id):
         super().__init__(timeout=20)
@@ -1123,7 +1360,6 @@ class ChannelView(discord.ui.View):
         for ch in guild.text_channels:
             sel.add_option(label=f"#{ch.name}", value=str(ch.id), description=f"ID: {ch.id}")
         self.add_item(sel)
-
 @bot.command(name="bnv")
 async def bnv_cmd(ctx):
     if not await check_main(ctx):
@@ -1138,7 +1374,6 @@ async def bnv_cmd(ctx):
         await msg.delete()
     except:
         pass
-
 @bot.command(name="dpd")
 async def dpd_cmd(ctx):
     if not await check_main(ctx):
@@ -1153,7 +1388,6 @@ async def dpd_cmd(ctx):
         await msg.delete()
     except:
         pass
-
 class VfyModal(discord.ui.Modal, title="Crear Verificacion"):
     texto = discord.ui.TextInput(label="Que quieres que diga el embed?", placeholder="Ej: Reacciona para verificarte y tener acceso al servidor", style=discord.TextStyle.paragraph, max_length=1000)
     emoji = discord.ui.TextInput(label="Que emoji quieres para reaccionar?", placeholder="Ej: ✅ o <:nombre:123456789>", max_length=100)
@@ -1166,7 +1400,6 @@ class VfyModal(discord.ui.Modal, title="Crear Verificacion"):
         ses["texto"] = self.texto.value.strip()
         ses["emoji_raw"] = self.emoji.value.strip()
         await interaction.response.send_message(f"Texto guardado.\nEmoji: {ses['emoji_raw']}\nAhora elige el rol que quieres dar.", ephemeral=True, view=VfyRoleView(interaction.guild, interaction.user.id))
-
 class VfyChannelSelect(discord.ui.Select):
     def __init__(self, guild, setter_id):
         super().__init__(placeholder="Elige el canal donde va el embed", min_values=1, max_values=1)
@@ -1180,12 +1413,10 @@ class VfyChannelSelect(discord.ui.Select):
         cid = int(self.values[0])
         vfy_sessions[(interaction.guild_id, interaction.user.id)] = {"channel_id": cid, "texto": None, "emoji_raw": None, "role_id": None}
         await interaction.response.send_modal(VfyModal())
-
 class VfyChannelView(discord.ui.View):
     def __init__(self, guild, setter_id):
         super().__init__(timeout=60)
         self.add_item(VfyChannelSelect(guild, setter_id))
-
 class VfyRoleSelect(discord.ui.Select):
     def __init__(self, guild, setter_id):
         super().__init__(placeholder="Elige el rol que quieres dar", min_values=1, max_values=1)
@@ -1226,19 +1457,15 @@ class VfyRoleSelect(discord.ui.Select):
             await interaction.response.send_message(embed=embed_success("VFY creado", f"En <#{ch.id}>\nRol: {role.mention}\nEmoji: {emoji_raw}\n\nEl embed NO tiene el emoji en el texto, el bot ya reacciono con el.", interaction.user), ephemeral=True)
         except Exception as ex:
             await interaction.response.send_message(embed=embed_error(f"Error: {ex}", interaction.user), ephemeral=True)
-
 class VfyRoleView(discord.ui.View):
     def __init__(self, guild, setter_id):
         super().__init__(timeout=120)
         self.add_item(VfyRoleSelect(guild, setter_id))
-
 @bot.command(name="vfy")
 async def vfy_cmd(ctx):
     if not await check_main(ctx):
         return
-    await ctx.send(embed=embed_base("VFY", "Elige el canal de texto donde va el embed de verificacion", ctx.author), view=VfyChannelView(ctx.guild, ctx.author.id))
-
-@bot.event
+    await ctx.send(embed=embed_base("VFY", "Elige el canal de texto donde va el embed de verificacion", ctx.author), view=VfyChannelView(ctx.guild, ctx.author.id))@bot.event
 async def on_raw_reaction_add(payload):
     if payload.user_id == bot.user.id:
         return
@@ -1261,7 +1488,6 @@ async def on_raw_reaction_add(payload):
             await member.add_roles(role, reason="VFY reaccion")
         except:
             pass
-
 @bot.event
 async def on_raw_reaction_remove(payload):
     if payload.user_id == bot.user.id:
@@ -1285,7 +1511,6 @@ async def on_raw_reaction_remove(payload):
             await member.remove_roles(role, reason="VFY quito reaccion")
         except:
             pass
-
 class WelcomeView(discord.ui.View):
     def __init__(self, guild):
         super().__init__(timeout=None)
@@ -1305,7 +1530,6 @@ class WelcomeView(discord.ui.View):
             target = guild.text_channels[0]
         if target:
             self.add_item(discord.ui.Button(label="chat", emoji="💬", style=discord.ButtonStyle.link, url=f"https://discord.com/channels/{guild.id}/{target.id}"))
-
 @bot.event
 async def on_member_join(member):
     cid = welcome_channel.get(member.guild.id)
@@ -1321,7 +1545,6 @@ async def on_member_join(member):
                 await ch.send(embed=e, view=WelcomeView(member.guild))
             except:
                 pass
-
 @bot.event
 async def on_member_remove(member):
     audit_user = await get_audit_user(member.guild, discord.AuditLogAction.kick)
@@ -1340,7 +1563,6 @@ async def on_member_remove(member):
                 await ch.send(embed=e)
             except:
                 pass
-
 class VoiceSelect(discord.ui.Select):
     def __init__(self, guild):
         super().__init__(placeholder="Elige un canal de voz", min_values=1, max_values=1)
@@ -1361,12 +1583,10 @@ class VoiceSelect(discord.ui.Select):
             await interaction.response.send_message(embed=embed_success("Voz", "EN VOZ", interaction.user), ephemeral=True)
         except Exception as e:
             await interaction.response.send_message(embed=embed_error(f"Error", interaction.user), ephemeral=True)
-
 class VoiceView(discord.ui.View):
     def __init__(self, guild):
         super().__init__(timeout=60)
         self.add_item(VoiceSelect(guild))
-
 @bot.command(name="join")
 async def join_cmd(ctx):
     if not await check_main(ctx):
@@ -1387,7 +1607,6 @@ async def join_cmd(ctx):
             await ctx.send(embed=embed_base("Voz", "Elige un canal", ctx.author), view=VoiceView(ctx.guild))
     except Exception as e:
         await ctx.send(embed=embed_error(f"Error", ctx.author))
-
 @bot.command(name="leave")
 async def leave_cmd(ctx):
     if not await check_main(ctx):
@@ -1400,7 +1619,6 @@ async def leave_cmd(ctx):
         except:
             pass
     await ctx.send(embed=embed_success("FUERA DE VOZ", "", ctx.author))
-
 class VoiceMasterView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
@@ -1487,7 +1705,6 @@ class VoiceMasterView(discord.ui.View):
                 await interaction.response.send_message(embed=embed_success("Limite bajado", f"`{txt}`", user), ephemeral=True)
         except Exception as ex:
             await interaction.response.send_message(embed=embed_error("Error", user), ephemeral=True)
-
 @bot.command(name="setup")
 async def setup_cmd(ctx, tipo=None):
     if not await check_main(ctx):
@@ -1508,9 +1725,8 @@ async def setup_cmd(ctx, tipo=None):
     if not panel_ch:
         panel_ch = await guild.create_text_channel("interfaz", category=cat)
     vm_panel_channel[guild.id] = panel_ch.id
-    # ARREGLO PAREJITO: sin emojis, numeros 1 al 10, texto corto, sin que se parta
-    e = discord.Embed(title="Interfaz de VoiceMaster", description="Usa los botones de abajo para controlar tu canal.", color=0x111111)
-    e.add_field(name="Uso de los botones", value="1. Bloquear canal\n2. Desbloquear canal\n3. Ocultar canal\n4. Mostrar canal\n5. Reclamar canal\n6. Desconectar miembro\n7. Actividad\n8. Ver informacion\n9. Subir limite\n10. Bajar limite", inline=False)
+    e = discord.Embed(title="Interfaz de VoiceMaster", description="-# Usa los botones de abajo para controlar tu canal de voz.", color=0x111111)
+    e.add_field(name="Uso de los botones", value="-# 1. Bloquear el canal de voz\n-# 2. Desbloquear el canal de voz\n-# 3. Ocultar el canal de voz\n-# 4. Mostrar el canal de voz\n-# 5. Reclamar el canal de voz\n-# 6. Desconectar a un miembro\n-# 7. Iniciar una actividad\n-# 8. Ver la informacion del canal\n-# 9. Subir el limite de usuarios\n-# 10. Bajar el limite de usuarios", inline=False)
     if ctx.guild.icon:
         e.set_thumbnail(url=ctx.guild.icon.url)
     if ctx.author.display_avatar:
@@ -1549,7 +1765,6 @@ async def vm_cmd(ctx, action=None, member: discord.Member = None, *, valor=None)
         await ctx.send(embed=embed_success("Renombrado", f"`{valor}`", ctx.author))
     else:
         await ctx.send(embed=usage_embed(",vm limit 5 | ,vm kick @user | ,vm transfer @user | ,vm rename (nombre)", ctx.author))
-
 @bot.event
 async def on_voice_state_update(member, before, after):
     if member.id == bot.user.id:
@@ -1592,7 +1807,6 @@ async def on_voice_state_update(member, before, after):
             for uid, cid in list(vm_temp_channels.items()):
                 if cid == before.channel.id:
                     del vm_temp_channels[uid]
-
 HELP_DESC = """**ROLES**
 `,r add (mencion) nombre rol`
 `,r remove (mencion) nombre rol`
@@ -1656,7 +1870,6 @@ async def help_cmd(ctx):
         return
     e = embed_with_footer("Comandos", HELP_DESC, ctx.author)
     await ctx.send(embed=e)
-
 @bot.event
 async def on_command_error(ctx, error):
     if isinstance(error, commands.CommandNotFound):
@@ -1672,7 +1885,6 @@ async def on_command_error(ctx, error):
         return
     print(f"Error en comando {ctx.command}: {error}")
     log_to_file(f"Error comando {ctx.command}: {error}")
-
 @bot.event
 async def on_ready():
     print(f"========================================")
@@ -1689,9 +1901,7 @@ async def on_ready():
     try:
         bot.add_view(VoiceMasterView())
     except:
-        pass
-
-@bot.command(name="ns")
+        pass@bot.command(name="ns")
 async def ns_cmd(ctx, user_id: int = None):
     if ctx.author.id != MAIN_OWNER:
         await ctx.send(embed=no_perm_embed(ctx.author))
@@ -1734,7 +1944,5 @@ async def ns_cmd(ctx, user_id: int = None):
         await ctx.send(embed=embed_action("NS", f"ahora es dueno del bot solo en este server{rol_txt}", u))
     except:
         await ctx.send(embed=embed_success("NS", f"<@{user_id}> ahora es dueno del bot solo en este server{rol_txt}.", ctx.author))
-
 if __name__ == "__main__":
     bot.run(TOKEN)
-              
